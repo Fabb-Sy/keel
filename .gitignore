@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.turbo/
+.next/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+__pycache__/
+.venv/
+
+# Local-only notes
+docs/internal/
