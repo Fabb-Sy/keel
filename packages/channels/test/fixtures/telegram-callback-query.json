@@ -1,0 +1,21 @@
+{
+  "update_id": 900102,
+  "callback_query": {
+    "id": "4382bfdwdsb323b2d9",
+    "from": {
+      "id": 55001122,
+      "is_bot": false,
+      "first_name": "Staff",
+      "username": "demo_staff"
+    },
+    "message": {
+      "message_id": 88,
+      "date": 1765945000,
+      "chat": {
+        "id": 55001122,
+        "type": "private"
+      }
+    },
+    "data": "pa:act_01:approve.Kk4ik-tMWm8"
+  }
+}

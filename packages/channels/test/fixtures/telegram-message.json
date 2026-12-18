@@ -1,0 +1,18 @@
+{
+  "update_id": 900101,
+  "message": {
+    "message_id": 42,
+    "from": {
+      "id": 778899001,
+      "is_bot": false,
+      "first_name": "Rina",
+      "username": "rina_demo"
+    },
+    "chat": {
+      "id": 778899001,
+      "type": "private"
+    },
+    "date": 1765945400,
+    "text": "Halo Demo Academy, ada kelas weekend?"
+  }
+}

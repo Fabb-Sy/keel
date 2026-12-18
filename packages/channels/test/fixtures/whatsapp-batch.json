@@ -1,0 +1,89 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "109876543210123",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "6281100009999",
+              "phone_number_id": "105555550001234"
+            },
+            "contacts": [
+              {
+                "profile": { "name": "Budi Santoso" },
+                "wa_id": "6281200001001"
+              },
+              {
+                "profile": { "name": "Siti Rahma" },
+                "wa_id": "6281200001002"
+              }
+            ],
+            "messages": [
+              {
+                "from": "6281200001001",
+                "id": "wamid.HBgNNjI4MTIwMDAwMTAwMRUCABIYFjNFQjA1QzFEM0M5QTlFMEI0RjEyAA==",
+                "timestamp": "1765945200",
+                "type": "text",
+                "text": {
+                  "body": "Halo, kapan jadwal kelas Python untuk minggu depan?"
+                }
+              },
+              {
+                "from": "6281200001002",
+                "id": "wamid.HBgNNjI4MTIwMDAwMTAwMhUCABIYFjNFQjA4RkM0RTBBQzg2QzI3QjM0AA==",
+                "timestamp": "1765945260",
+                "type": "interactive",
+                "interactive": {
+                  "type": "button_reply",
+                  "button_reply": {
+                    "id": "btn_schedule",
+                    "title": "Jadwal Kelas"
+                  }
+                }
+              }
+            ],
+            "statuses": [
+              {
+                "id": "wamid.OUT001",
+                "status": "sent",
+                "timestamp": "1765945100",
+                "recipient_id": "6281200001001",
+                "biz_opaque_callback_data": "reply:evt_101"
+              },
+              {
+                "id": "wamid.OUT001",
+                "status": "delivered",
+                "timestamp": "1765945105",
+                "recipient_id": "6281200001001",
+                "biz_opaque_callback_data": "reply:evt_101"
+              }
+            ]
+          }
+        },
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "6281100009999",
+              "phone_number_id": "105555550001234"
+            },
+            "statuses": [
+              {
+                "id": "wamid.OUT002",
+                "status": "read",
+                "timestamp": "1765945300",
+                "recipient_id": "6281200001002",
+                "biz_opaque_callback_data": "retention:stu_42:2026-W50"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
