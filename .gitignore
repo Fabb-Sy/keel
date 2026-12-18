@@ -13,3 +13,7 @@ __pycache__/
 
 # Local-only notes
 docs/internal/
+
+# Keel build and tooling
+*.tsbuildinfo
+.vitest/

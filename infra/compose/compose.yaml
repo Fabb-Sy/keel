@@ -1,0 +1,95 @@
+# Keel local-docker profile.
+#   pnpm stack:up                      postgres + runtime
+#   docker compose -f infra/compose/compose.yaml --profile tracing up -d   + Arize Phoenix (UI :6006)
+#   docker compose -f infra/compose/compose.yaml --profile llm up -d       + Ollama (:11434)
+# Everything binds to 127.0.0.1 only. The database password is a local-development value for a
+# database that is never exposed beyond localhost; override it with POSTGRES_PASSWORD.
+name: keel
+
+x-db-password: &db-password ${POSTGRES_PASSWORD:-keel_local_dev}
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_USER: keel
+      POSTGRES_PASSWORD: *db-password
+      POSTGRES_DB: keel
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=40
+      - -c
+      - wal_compression=on
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker; mount the parent.
+      - keel-pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keel -d keel"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  runtime:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile
+    image: keel-runtime:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      KEEL_ROLES: ${KEEL_ROLES:-api,worker,mcp}
+      KEEL_RELEASE: ${KEEL_RELEASE:-local}
+      PORT: "3000"
+      DATABASE_URL: postgres://keel:${POSTGRES_PASSWORD:-keel_local_dev}@postgres:5432/keel
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PRIVACY_DATA_CLASS: synthetic
+      LLM_ALLOW_TRAINING_PROVIDERS: ${LLM_ALLOW_TRAINING_PROVIDERS:-false}
+      OUTBOUND_ENABLED: ${OUTBOUND_ENABLED:-false}
+      KB_VECTOR_BACKEND: ${KB_VECTOR_BACKEND:-pgvector}
+      # With the tracing profile: http://phoenix:6006/v1/traces
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    # Expand-only migrations run before every start, then the process replaces the shell.
+    command: ["sh", "-c", "node dist/main.js migrate && exec node --enable-source-maps dist/main.js"]
+    ports:
+      - "127.0.0.1:${KEEL_HOST_PORT:-3000}:3000"
+    stop_grace_period: 20s
+    mem_limit: 768m
+    restart: unless-stopped
+
+  phoenix:
+    profiles: [tracing]
+    image: arizephoenix/phoenix:version-23.0.0
+    ports:
+      - "127.0.0.1:6006:6006"
+    volumes:
+      - keel-phoenix:/mnt/data
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+    mem_limit: 1g
+    restart: unless-stopped
+
+  ollama:
+    profiles: [llm]
+    image: ollama/ollama:0.40.23
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - keel-ollama:/root/.ollama
+    mem_limit: 6g
+    restart: unless-stopped
+
+volumes:
+  keel-pgdata:
+  keel-phoenix:
+  keel-ollama:

@@ -1,0 +1,25 @@
+{
+  "name": "@keel/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "node dist/main.js",
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "@keel/config": "workspace:*",
+    "@keel/core": "workspace:*",
+    "@keel/db": "workspace:*",
+    "@keel/observability": "workspace:*",
+    "hono": "5.0.3"
+  },
+  "devDependencies": {
+    "@keel/testing": "workspace:*",
+    "tsdown": "0.23.10"
+  }
+}

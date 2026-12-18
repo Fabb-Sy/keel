@@ -1,0 +1,37 @@
+packages:
+  - apps/*
+  - packages/*
+# Only esbuild may run its install script (binary check). Lefthook's postinstall would install
+# git hooks implicitly (use `pnpm hooks:install` instead); the rest are optional native addons.
+allowBuilds:
+  cpu-features: false
+  esbuild: true
+  lefthook: false
+  protobufjs: false
+  ssh2: false
+minimumReleaseAgeExclude:
+  - '@ai-sdk/gateway@4.0.172'
+  - '@ai-sdk/google@4.0.143'
+  - '@ai-sdk/groq@4.0.97'
+  - '@ai-sdk/openai-compatible@3.0.107'
+  - '@ai-sdk/provider-utils@5.0.94'
+  - '@ai-sdk/provider@4.0.42'
+  - '@opentelemetry/core@3.2.0'
+  - '@opentelemetry/exporter-trace-otlp-http@0.303.0'
+  - '@opentelemetry/otlp-exporter-base@0.303.0'
+  - '@opentelemetry/otlp-transformer@0.303.0'
+  - '@opentelemetry/resources@3.2.0'
+  - '@opentelemetry/sdk-logs@3.2.0'
+  - '@opentelemetry/sdk-metrics@3.2.0'
+  - '@opentelemetry/sdk-trace@3.2.0'
+  - '@turbo/darwin-64@2.11.17'
+  - '@turbo/darwin-arm64@2.11.17'
+  - '@turbo/linux-64@2.11.17'
+  - '@turbo/linux-arm64@2.11.17'
+  - '@turbo/windows-64@2.11.17'
+  - '@turbo/windows-arm64@2.11.17'
+  - '@vercel/cli-config@0.6.1'
+  - '@vercel/cli-exec@2.0.2'
+  - '@vercel/oidc@6.0.3'
+  - ai@7.1.10
+  - turbo@2.11.17

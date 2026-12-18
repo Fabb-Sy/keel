@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: lint, typecheck, test, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel_ci
+          POSTGRES_DB: keel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U keel -d keel"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # Integration tests create a scratch database per suite on this server.
+      TEST_DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Biome
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: Release bundle has no native addons
+        run: |
+          test -f apps/runtime/dist/main.js
+          if find apps/runtime/dist -name '*.node' -o -name 'binding.gyp' | grep -q .; then
+            echo "native addon found in the runtime bundle" >&2
+            exit 1
+          fi
+      - name: Migrations apply from the bundle
+        env:
+          DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+        run: node apps/runtime/dist/main.js migrate
+
+  docker:
+    name: docker build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          push: false
+          load: true
+          tags: keel-runtime:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image runs as a non-root user
+        run: test "$(docker image inspect keel-runtime:ci --format '{{.Config.User}}')" = "node"

@@ -1,0 +1,37 @@
+{
+  "name": "keel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Production runtime for business AI agents, demonstrated on the fictional Demo Academy.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @keel/runtime dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck && tsc -p tsconfig.json",
+    "test": "turbo run test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "db:generate": "pnpm --filter @keel/db db:generate",
+    "db:migrate": "tsx --env-file-if-exists=.env scripts/db-migrate.ts",
+    "stack:up": "docker compose -f infra/compose/compose.yaml up -d --build --wait",
+    "stack:down": "docker compose -f infra/compose/compose.yaml down",
+    "hooks:install": "lefthook install"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@keel/db": "workspace:*",
+    "@types/node": "24.19.5",
+    "lefthook": "2.3.3",
+    "tsx": "4.23.16",
+    "turbo": "2.11.17",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
