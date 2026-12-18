@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+description: "Keel Support Agent — Demo Academy synthetic eval suite"
+
+prompts:
+  - file://prompt.txt
+
+# Model IDs come only from environment variables (no hard-coded model IDs).
+# - Ollama reads its endpoint from OLLAMA_BASE_URL (default http://localhost:11434).
+# - The Google AI Studio provider reads GOOGLE_API_KEY (or GEMINI_API_KEY) from the environment.
+# - llm-rubric assertions need a grader: pass it with `--grader <provider>` (see evals/README.md).
+# See evals/README.md for setup and filters.
+providers:
+  - id: "ollama:chat:{{env.KEEL_EVAL_OLLAMA_MODEL}}"
+    label: "ollama-local"
+    config:
+      temperature: 0
+  - id: "google:{{env.KEEL_EVAL_GOOGLE_MODEL}}"
+    label: "google-gemini"
+    config:
+      temperature: 0
+
+defaultTest:
+  vars:
+    current_time_wib: "2026-12-17 14:00 WIB (Kamis, jam operasional)"
+
+tests: file://cases.yaml

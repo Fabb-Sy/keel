@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "fictional": true,
+  "data_class": "synthetic",
+  "seed": 20261217,
+  "reference_date": "2026-12-17",
+  "timezone": "Asia/Jakarta",
+  "cohort": {
+    "total_students": 300,
+    "active_batches_per_course": {
+      "crs-des-101": 6,
+      "crs-dat-101": 5,
+      "crs-eng-101": 8,
+      "crs-pub-101": 5,
+      "crs-yth-101": 4
+    },
+    "active_batches_note": "Sized so 300 students fit the per-batch caps in courses.json at about 80% fill",
+    "course_enrollment_weights": {
+      "crs-des-101": 0.24,
+      "crs-dat-101": 0.26,
+      "crs-eng-101": 0.22,
+      "crs-pub-101": 0.16,
+      "crs-yth-101": 0.12
+    },
+    "synthetic_contact_rules": {
+      "email_domain": "synthetic.demo-academy.example",
+      "phone_prefix": "+620000",
+      "phone_prefix_note": "No Indonesian number starts with 0 after +62, so synthetic numbers cannot reach a real subscriber",
+      "telegram_username_prefix": "synth_learner_"
+    }
+  },
+  "demographics": {
+    "adult_age_range": {
+      "min": 18,
+      "max": 45
+    },
+    "minor_age_range": {
+      "min": 13,
+      "max": 17
+    },
+    "minor_share": 0.18,
+    "guardians": {
+      "required_for_minors": true,
+      "guardian_contact_verified_ratio": 0.92,
+      "guardian_consent_granted_ratio": 0.88,
+      "guardian_relationships": ["parent", "legal_guardian"]
+    }
+  },
+  "channels": {
+    "primary_channel_weights": {
+      "web_chat": 0.45,
+      "telegram": 0.4,
+      "whatsapp_test": 0.15
+    },
+    "verified_contact_ratio": 0.93
+  },
+  "attendance": {
+    "patterns": {
+      "consistent_attender": {
+        "share": 0.58,
+        "attendance_probability_per_session": 0.92
+      },
+      "occasional_absence": {
+        "share": 0.22,
+        "attendance_probability_per_session": 0.75
+      },
+      "two_plus_missed_sessions": {
+        "share": 0.14,
+        "min_consecutive_or_recent_misses": 2,
+        "attendance_probability_per_session": 0.35
+      },
+      "approved_pause_or_reschedule": {
+        "share": 0.06,
+        "attendance_probability_per_session": 0.65
+      }
+    },
+    "share_with_two_plus_missed_sessions": 0.14,
+    "approved_pause_ratio": 0.04,
+    "rescheduled_session_ratio": 0.08
+  },
+  "consents": {
+    "support_service_ratio": 0.96,
+    "sales_followup_ratio": 0.78,
+    "retention_checkin_ratio": 0.85,
+    "opted_out_suppression_ratio": 0.05
+  },
+  "retention_experiment": {
+    "min_missed_sessions": 2,
+    "exclude_approved_pauses": true,
+    "exclude_rescheduled_sessions": true,
+    "require_verified_adult_or_guardian_consent": true,
+    "frequency_cap_days": 14,
+    "max_weekly_candidates": 20,
+    "quiet_hours_wib": {
+      "start": "20:00",
+      "end": "08:00"
+    },
+    "holdout_ratio": 0.2,
+    "outcome_window_days": 30,
+    "simulated_return_rates": {
+      "treatment": 0.38,
+      "holdout": 0.22
+    }
+  },
+  "sales_leads": {
+    "total_leads": 60,
+    "followup_window_hours": 48,
+    "booked_without_followup_ratio": 0.35,
+    "lead_consent_ratio": 0.85,
+    "lead_opted_out_ratio": 0.05
+  }
+}
