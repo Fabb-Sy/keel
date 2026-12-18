@@ -1,0 +1,176 @@
+name: release
+
+# Builds the phone release bundle once for a vX.Y.Z tag, smoke-tests the unpacked archive,
+# attests its provenance and publishes it as a GitHub Release (RND 3.11). The archive layout is
+# the contract in scripts/release/README.md, consumed by infra/termux/deploy.sh.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  build:
+    name: build and smoke
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel_ci
+          POSTGRES_DB: keel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U keel -d keel"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Validate the release name
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          export LC_ALL=C
+          if [[ "$REF_TYPE" != tag || ${#VERSION} -gt 64 || ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release tags must match ^v[0-9]+\.[0-9]+\.[0-9]+\$"
+            exit 1
+          fi
+          echo "version=$VERSION" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Biome
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: Check bundled dependencies for native addons
+        run: node scripts/release/check-native.mjs
+      - name: Pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$GITHUB_SHA")"
+          export SOURCE_DATE_EPOCH
+          scripts/release/pack.sh --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/release" "$VERSION"
+      - name: Smoke the unpacked archive (no node_modules)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/release/keel-$VERSION.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          KEEL_RELEASE="$VERSION" scripts/release/smoke.sh "$RUNNER_TEMP/unpacked"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  # No checkout, package installation or execution of the bundle in either privileged job.
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: release
+      - name: Verify checksums and recorded commit
+        id: verify
+        working-directory: release
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          archive="keel-$VERSION.tar.gz"
+          checksum="$(sha256sum "$archive")"
+          printf '%s\n' "$checksum" | cmp - SHA256SUMS
+          cmp SHA256SUMS "$archive.sha256"
+          tar -xzOf "$archive" RELEASE > "$RUNNER_TEMP/metadata"
+          awk -v version="$VERSION" -v commit="$GITHUB_SHA" '
+            NR == 1 && $0 != "version=" version { exit 1 }
+            NR == 2 && $0 != "commit=" commit { exit 1 }
+            NR == 3 && $0 !~ /^source_date_epoch=[0-9]+$/ { exit 1 }
+            END { if (NR != 3) exit 1 }
+          ' "$RUNNER_TEMP/metadata"
+          echo "digest=${checksum%% *}" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/keel-${{ github.ref_name }}.tar.gz
+          create-storage-record: false
+
+  publish:
+    name: publish GitHub Release
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: release
+      - name: Create the release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+          DIGEST: ${{ needs.attest.outputs.digest }}
+        run: |
+          archive="keel-$VERSION.tar.gz"
+          printf '%s  %s\n' "$DIGEST" "$archive" | cmp - SHA256SUMS
+          cmp SHA256SUMS "$archive.sha256"
+          sha256sum -c SHA256SUMS
+          # --verify-tag requires existence. Also reject a moved tag or an existing draft.
+          remote="$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$VERSION" --jq .sha)"
+          test "$remote" = "$GITHUB_SHA"
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/tags"
+          if grep -Fxq "$VERSION" "$RUNNER_TEMP/tags"; then
+            echo "::error::release already exists"
+            exit 1
+          fi
+          gh release create "$VERSION" \
+            "keel-$VERSION.tar.gz" "keel-$VERSION.tar.gz.sha256" SHA256SUMS \
+            --verify-tag --title "Keel $VERSION" --generate-notes

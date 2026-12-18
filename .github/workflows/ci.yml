@@ -5,8 +5,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,12 +16,14 @@ env:
 
 jobs:
   check:
+    permissions:
+      contents: read
     name: lint, typecheck, test, build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg18
+        image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel_ci
@@ -38,9 +39,11 @@ jobs:
       # Integration tests create a scratch database per suite on this server.
       TEST_DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -54,25 +57,98 @@ jobs:
       - name: Build
         run: pnpm build
       - name: Release bundle has no native addons
-        run: |
-          test -f apps/runtime/dist/main.js
-          if find apps/runtime/dist -name '*.node' -o -name 'binding.gyp' | grep -q .; then
-            echo "native addon found in the runtime bundle" >&2
-            exit 1
-          fi
+        run: node scripts/release/check-native.mjs
       - name: Migrations apply from the bundle
         env:
           DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
         run: node apps/runtime/dist/main.js migrate
+      - name: Self-check from the bundle
+        env:
+          DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+        run: node apps/runtime/dist/main.js --self-check
+
+  # Require Linux arm64. Attempt Bionic separately. Phone preflight remains mandatory.
+  arm64:
+    permissions:
+      contents: read
+    name: arm64 bundle smoke
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel_ci
+          POSTGRES_DB: keel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U keel -d keel"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://keel:keel_ci@localhost:5432/keel
+      KEEL_RELEASE: v0.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Release bundle has no native addons
+        run: node scripts/release/check-native.mjs
+      - name: Release archive packs reproducibly
+        run: |
+          scripts/release/pack.sh --out "$RUNNER_TEMP/pack-a" "$KEEL_RELEASE"
+          scripts/release/pack.sh --out "$RUNNER_TEMP/pack-b" "$KEEL_RELEASE"
+          cmp "$RUNNER_TEMP/pack-a/keel-$KEEL_RELEASE.tar.gz" "$RUNNER_TEMP/pack-b/keel-$KEEL_RELEASE.tar.gz"
+          (cd "$RUNNER_TEMP/pack-a" && sha256sum -c SHA256SUMS)
+      - name: Smoke the unpacked archive (no node_modules)
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "$RUNNER_TEMP/pack-a/keel-$KEEL_RELEASE.tar.gz" -C "$RUNNER_TEMP/release"
+          diff -qr packages/db/drizzle "$RUNNER_TEMP/release/migrations"
+          scripts/release/smoke.sh "$RUNNER_TEMP/release" arm64
+      - name: Attempt Termux PostgreSQL and web chat on Bionic
+        id: termux
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          tar -cf - -C scripts/release smoke.sh termux-smoke.sh -C "$RUNNER_TEMP" release |
+            docker run --rm -i \
+              termux/termux-docker:aarch64@sha256:79a8f193dbe58ff951313341e5951588183b3a48debc082395939fdf415f2f32 \
+              bash -ec '
+                cd "$HOME"
+                export DEBIAN_FRONTEND=noninteractive KEEL_RELEASE="$1"
+                apt-get update </dev/null
+                apt-get install -y tar nodejs-lts postgresql </dev/null
+                tar -xf -
+                sh termux-smoke.sh
+              ' smoke "$KEEL_RELEASE"
+      - if: steps.termux.outcome == 'failure'
+        run: echo "::warning::Bionic smoke failed. Require pre-deploy self-check on the phone."
 
   docker:
+    permissions:
+      contents: read
     name: docker build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: infra/docker/Dockerfile
