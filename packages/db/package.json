@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./schema": "./src/schema/index.ts"
+    "./schema": "./src/schema/index.ts",
+    "./repos": "./src/repos/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -14,6 +15,7 @@
     "db:check": "drizzle-kit check"
   },
   "dependencies": {
+    "@keel/core": "workspace:*",
     "drizzle-orm": "0.45.4",
     "postgres": "4.3.0"
   },
