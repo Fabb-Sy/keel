@@ -1,0 +1,45 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Derive identity from the same directory that supplies the code and migrations.
+set -eu
+umask 077
+exec 2>&1
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PATH="$PREFIX/bin:$PATH" SVDIR="$PREFIX/var/service" LC_ALL=C
+
+KEEL_HOME="$HOME/keel"
+CURRENT="$KEEL_HOME/current"
+if [ ! -L "$CURRENT" ] || [ ! -f "$CURRENT/main.js" ]; then
+  echo "keel-runtime: missing release, marking service down"
+  sv down . >/dev/null 2>&1 || true
+  exit 0
+fi
+
+ENV_FILE="$KEEL_HOME/.env"
+if [ ! -e "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then
+  ENV_FILE="$HOME/.config/keel/keel.env"
+fi
+if [ ! -f "$ENV_FILE" ] || [ -L "$ENV_FILE" ] || [ "$(stat -c '%a:%h' "$ENV_FILE")" != 600:1 ]; then
+  echo "keel-runtime: expected a private regular env file (mode 600)"
+  sleep 10
+  exit 1
+fi
+
+RELEASE_DIR="$(realpath -e "$CURRENT")"
+KEEL_RELEASE="${RELEASE_DIR##*/}"
+case "$KEEL_RELEASE" in
+  ''|[!0-9A-Za-z]*|*[!0-9A-Za-z._-]*) exit 1 ;;
+esac
+[ "${#KEEL_RELEASE}" -le 64 ] && [ "$RELEASE_DIR" = "$KEEL_HOME/releases/$KEEL_RELEASE" ] || exit 1
+[ ! -L "$RELEASE_DIR/main.js" ] || exit 1
+export KEEL_RELEASE KEEL_PROFILE=edge-termux KEEL_ROLES=api,worker,mcp HOST=127.0.0.1
+export KEEL_MIGRATIONS_DIR="$RELEASE_DIR/migrations"
+unset DATABASE_URL ADMIN_TOKEN ADMIN_PORT PORT
+PORT="$(node -e '
+  const data = require("node:fs").readFileSync(process.argv[1], "utf8");
+  console.log(require("node:util").parseEnv(data).PORT ?? "8787");
+' "$ENV_FILE" 2>/dev/null)"
+export PORT
+
+cd "$RELEASE_DIR"
+exec node --max-old-space-size=512 --env-file="$ENV_FILE" main.js

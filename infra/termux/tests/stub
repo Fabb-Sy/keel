@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Local doubles used only by the Termux tests.
+set -euo pipefail
+: "${TEST_HOME:?}"
+[[ "$HOME" = "$TEST_HOME" ]] || exit 90
+case "${0##*/}" in
+  dpkg) echo 'Status: install ok installed' ;;
+  apt-mark) echo postgresql ;;
+  apt-get|sv-enable) exit 91 ;;
+  initdb|postgres) echo 'postgres (PostgreSQL) 18.7' ;;
+  node)
+    if [ "$1" = -v ]; then echo v24.0.0; else PATH="${PATH#*:}" exec node "$@"; fi ;;
+  pg_isready) docker exec -u postgres "$container" pg_isready -q ;;
+  gh)
+    [[ "$*" = *"--signer-workflow Fabb-Sy/keel/.github/workflows/release.yml" ]] || exit 91
+    [ ! -e "$HOME/reject" ] ;;
+  ssh)
+    [[ "${*: -2:1}" = keel-phone ]] || exit 92
+    cd "$HOME"
+    if [[ "${!#}" = "bash -s" ]]; then
+      if [ -e corrupt ]; then printf x >>"$(find keel/.incoming -type f -print -quit)"; fi
+      # Keep failing health tests short. Exercise the real stdin protocol.
+      sed 's/^HEALTH_TIMEOUT_S=60$/HEALTH_TIMEOUT_S=3/;s/^DRAIN_TIMEOUT_S=120$/DRAIN_TIMEOUT_S=2/' | bash -s
+    else
+      bash -c "${!#}"
+    fi ;;
+  sv)
+    if [[ "${!#}" = "$SVDIR/postgres" && "$1" = status ]]; then echo 'run: postgres'; exit; fi
+    [[ "$SVDIR" = "$PREFIX/var/service" && "${!#}" = "$SVDIR/keel-runtime" ]] || exit 93
+    case "$1" in
+      status) printf '%s: keel-runtime\n' "$(cat "$HOME/state")" ;;
+      up) echo run >"$HOME/state" ;;
+      -w) [ ! -e "$HOME/stop-fail" ] || exit 1; echo down >"$HOME/state" ;;
+      *) exit 94 ;;
+    esac ;;
+  psql)
+    if [ -n "${container:-}" ]; then
+      if [[ "$*" = *"show data_directory"* ]]; then echo "$PREFIX/var/lib/postgresql"; exit; fi
+      args=()
+      for arg in "$@"; do args+=("${arg/"$PREFIX/tmp"/"/var/run/postgresql"}"); done
+      exec docker exec -i -u postgres -e PGPASSWORD "$container" psql "${args[@]}"
+    fi
+    [[ "$*" != *"postgresql://"* && "${PGPASSWORD:-}" =~ ^[0-9a-f]{64}$ ]] || exit 95
+    if [[ "$*" = *to_regclass* ]]; then echo f; exit; fi
+    [[ "$*" = *"'PENDING','ENQUEUED','DELAYED'"* ]] || exit 96
+    if [ -e "$HOME/busy" ] || { [ -e "$HOME/race" ] && grep -qx down "$HOME/state"; }; then echo 1; else echo 0; fi ;;
+  curl)
+    [[ "$*" != *"Bearer "* && "$1" = -q ]] || exit 97
+    output=""
+    method=""
+    while [ "$#" -gt 1 ]; do
+      case "$1" in
+        -o) output="$2"; shift ;;
+        -X) method="$2"; shift ;;
+      esac
+      shift
+    done
+    name="$(basename "$(readlink "$HOME/keel/current")")"
+    case "$1" in
+      http://127.0.0.1:8787/healthz)
+        if [ "$name" = v9.0.0 ]; then name=wrong; fi
+        printf '{"db":"ok","status":"ok","release":"%s"}' "$name" >"$output" ;;
+      http://127.0.0.1:8787/readyz) echo '{"status":"ready"}' >"$output" ;;
+      http://127.0.0.1:3001/admin/*)
+        grep -Eq '^Authorization: Bearer [0-9a-f]{64}$' || exit 98
+        if [ "$method" = POST ]; then
+          if [[ "$1" = */undrain ]]; then
+            if [ -f "$HOME/conflict" ]; then echo 409; exit; fi
+            rm -f "$HOME/draining"
+          else
+            touch "$HOME/draining"
+            if [ -f "$HOME/lost" ]; then exit 1; fi
+          fi
+        fi
+        if [ -f "$HOME/draining" ]; then echo '{"draining":true}'; else echo '{"draining":false}'; fi >"$output" ;;
+      *) exit 99 ;;
+    esac
+    printf 200 ;;
+esac
