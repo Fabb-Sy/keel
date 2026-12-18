@@ -32,7 +32,10 @@ RUN --mount=type=cache,id=keel-pnpm-store,target=/pnpm/store \
     && ! find apps/runtime/dist -name '*.node' | grep -q .
 
 FROM ${NODE_IMAGE} AS runtime
+# Inside a container the API must listen on all interfaces; the host publishes the port on
+# 127.0.0.1 only (see infra/compose). Native installs keep the 127.0.0.1 default.
 ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
     PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/apps/runtime/dist ./dist
