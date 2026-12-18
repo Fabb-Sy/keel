@@ -244,7 +244,14 @@ importers:
         specifier: 0.23.10
         version: 0.23.10(tsx@4.23.16)(typescript@7.0.2)
 
-  packages/agents: {}
+  packages/agents:
+    dependencies:
+      '@keel/core':
+        specifier: workspace:*
+        version: link:../core
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/channels:
     dependencies:
