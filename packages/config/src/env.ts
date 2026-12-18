@@ -22,7 +22,18 @@ const optionalString = z
 
 const optionalUrl = optionalString.pipe(z.url().optional());
 
-const modelId = z.string().trim().min(1);
+const modelId = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((id) => !/-latest$/i.test(id), "use an exact model ID");
+
+const singleAccount = optionalString.pipe(
+  z
+    .string()
+    .regex(/^[^,;\s]+$/, "configure only one account per channel")
+    .optional(),
+);
 
 const bool = z.stringbool({
   truthy: ["true", "1", "yes", "on"],
@@ -45,12 +56,14 @@ export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     KEEL_ROLES: roles.default(["api", "worker", "mcp"]),
-    KEEL_RELEASE: z.string().trim().min(1).default("dev"),
+    KEEL_PROFILE: z.enum(["local-docker", "edge-termux", "vps-docker"]).optional(),
+    KEEL_RELEASE: z.string().trim().min(1).optional(),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: z
       .string({ error: "is required (postgres://user:password@host:5432/db)" })
       .trim()
-      .regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection URL"),
+      .regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection URL")
+      .refine((url) => URL.canParse(url) && new URL(url).hostname !== "", "invalid database host"),
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
@@ -67,13 +80,17 @@ export const envSchema = z
     LLM_FALLBACK_PROVIDER: modelId.default(DEFAULT_LLM_FALLBACK_PROVIDER),
     LLM_FALLBACK_MODEL: modelId.default(DEFAULT_LLM_FALLBACK_MODEL),
     LLM_LOCAL_MODEL: modelId.default(DEFAULT_LLM_LOCAL_MODEL),
-    LLM_DAILY_REQUEST_BUDGET: z.coerce.number().int().positive().optional(),
+    LLM_DAILY_REQUEST_BUDGET: optionalString.pipe(
+      z.coerce.number<string>().int().positive().optional(),
+    ),
     LLM_EMBEDDING_MODEL: modelId.default(DEFAULT_EMBEDDING_MODEL),
     LLM_EMBEDDING_DIMENSIONS: z.coerce
       .number()
       .int()
-      .positive()
-      .max(4096)
+      .refine(
+        (size) => size === DEFAULT_EMBEDDING_DIMENSIONS,
+        "must match the 768-dimensional database schema",
+      )
       .default(DEFAULT_EMBEDDING_DIMENSIONS),
     GOOGLE_GENERATIVE_AI_API_KEY: optionalString,
     GROQ_API_KEY: optionalString,
@@ -83,11 +100,11 @@ export const envSchema = z
     OTEL_EXPORTER_OTLP_ENDPOINT: optionalUrl,
     HEALTHCHECKS_PING_URL: optionalUrl,
 
-    TELEGRAM_BOT_TOKEN: optionalString,
+    TELEGRAM_BOT_TOKEN: singleAccount,
 
     WHATSAPP_MODE: z.enum(["test", "production"]).default("test"),
     WHATSAPP_ACCESS_TOKEN: optionalString,
-    WHATSAPP_PHONE_NUMBER_ID: optionalString,
+    WHATSAPP_PHONE_NUMBER_ID: singleAccount,
     WHATSAPP_APP_SECRET: optionalString,
     WHATSAPP_VERIFY_TOKEN: optionalString,
   })
@@ -107,17 +124,25 @@ export const envSchema = z
         message: "must be false when WHATSAPP_MODE=production",
       });
     }
-    if (
-      env.NODE_ENV === "production" &&
-      env.PRIVACY_DATA_CLASS === "real" &&
-      !env.LOG_PSEUDONYM_KEY
-    ) {
+    const deployed =
+      env.NODE_ENV === "production" ||
+      env.KEEL_PROFILE === "edge-termux" ||
+      env.KEEL_PROFILE === "vps-docker";
+    if (deployed && !env.KEEL_RELEASE) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["KEEL_RELEASE"],
+        message: "is required for deployed runtimes",
+      });
+    }
+    if (deployed && !env.LOG_PSEUDONYM_KEY) {
       ctx.addIssue({
         code: "custom",
         path: ["LOG_PSEUDONYM_KEY"],
-        message: "is required in production with PRIVACY_DATA_CLASS=real (stable log pseudonyms)",
+        message: "is required for deployed runtimes (stable log pseudonyms)",
       });
     }
-  });
+  })
+  .transform((env) => ({ ...env, KEEL_RELEASE: env.KEEL_RELEASE ?? "dev" }));
 
 export type Config = z.output<typeof envSchema>;

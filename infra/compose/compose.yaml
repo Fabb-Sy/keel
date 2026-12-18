@@ -46,14 +46,17 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-development}
+      KEEL_PROFILE: local-docker
       NODE_OPTIONS: --max-old-space-size=512
       KEEL_ROLES: ${KEEL_ROLES:-api,worker,mcp}
-      KEEL_RELEASE: ${KEEL_RELEASE:-local}
+      KEEL_RELEASE:
       PORT: "3000"
       DATABASE_URL: postgres://keel:${POSTGRES_PASSWORD:-keel_local_dev}@postgres:5432/keel
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      PRIVACY_DATA_CLASS: synthetic
+      LOG_PSEUDONYM_KEY: ${LOG_PSEUDONYM_KEY:-}
+      PRIVACY_DATA_CLASS: ${PRIVACY_DATA_CLASS:-synthetic}
+      WHATSAPP_MODE: ${WHATSAPP_MODE:-test}
       LLM_ALLOW_TRAINING_PROVIDERS: ${LLM_ALLOW_TRAINING_PROVIDERS:-false}
       OUTBOUND_ENABLED: ${OUTBOUND_ENABLED:-false}
       KB_VECTOR_BACKEND: ${KB_VECTOR_BACKEND:-pgvector}
@@ -76,6 +79,12 @@ services:
       - keel-phoenix:/mnt/data
     environment:
       PHOENIX_WORKING_DIR: /mnt/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     mem_limit: 1g
     restart: unless-stopped
 
@@ -86,6 +95,12 @@ services:
       - "127.0.0.1:11434:11434"
     volumes:
       - keel-ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     mem_limit: 6g
     restart: unless-stopped
 

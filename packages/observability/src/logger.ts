@@ -1,5 +1,5 @@
 import { type DestinationStream, type Logger, type LoggerOptions, pino } from "pino";
-import { redactValue, scrubPhoneNumbers } from "./redact.js";
+import { redactValue } from "./redact.js";
 
 export type { Logger } from "pino";
 
@@ -12,7 +12,7 @@ export interface LoggerConfig {
 /**
  * Structured JSON logger. Message bodies, contact fields and phone numbers never reach the output:
  * sensitive keys are replaced and phone-like sequences are masked in every string, including the
- * log message. Use `pseudonymize` for identifiers you need to correlate.
+ * log message. Use static messages and `pseudonymize` for identifiers you need to correlate.
  */
 export function createLogger(config: LoggerConfig, destination?: DestinationStream): Logger {
   const options: LoggerOptions = {
@@ -22,14 +22,18 @@ export function createLogger(config: LoggerConfig, destination?: DestinationStre
     messageKey: "msg",
     formatters: {
       level: (label) => ({ level: label }),
-      log: (object) => redactValue(object) as Record<string, unknown>,
     },
     hooks: {
       logMethod(args, method) {
-        const scrubbed = args.map((arg) =>
-          typeof arg === "string" ? scrubPhoneNumbers(arg) : arg,
-        );
+        // Sanitize before Pino interpolates objects or copies an error message into msg.
+        const scrubbed = args.map((arg) => redactValue(arg));
         method.apply(this, scrubbed as Parameters<typeof method>);
+      },
+      streamWrite(line) {
+        // Child bindings bypass logMethod and the log formatter.
+        const { msg, ...fields } = JSON.parse(line) as Record<string, unknown>;
+        const safe = redactValue(fields) as Record<string, unknown>;
+        return `${JSON.stringify({ ...safe, msg: redactValue(msg) })}\n`;
       },
     },
   };

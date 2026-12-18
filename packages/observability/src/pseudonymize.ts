@@ -7,6 +7,7 @@ export type Pseudonymizer = (id: string) => string;
  * The same key always gives the same pseudonym, so events can be correlated without the raw id.
  */
 export function pseudonymize(id: string, key: string): string {
+  if (!key.trim()) throw new Error("A pseudonym key is required");
   return createHmac("sha256", key).update(id, "utf8").digest("hex").slice(0, 16);
 }
 
@@ -18,6 +19,9 @@ export function createPseudonymizer(key: string | undefined): {
   pseudonymize: Pseudonymizer;
   stable: boolean;
 } {
+  if (process.env.NODE_ENV === "production" && (!key || key.trim().length < 32)) {
+    throw new Error("LOG_PSEUDONYM_KEY must be at least 32 characters in production");
+  }
   const effective = key ?? randomBytes(32).toString("hex");
   return { pseudonymize: (id) => pseudonymize(id, effective), stable: key !== undefined };
 }

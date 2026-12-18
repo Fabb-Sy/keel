@@ -1,5 +1,5 @@
 import { Writable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createLogger,
   createPseudonymizer,
@@ -43,9 +43,50 @@ describe("logger", () => {
     expect(scrubPhoneNumbers("took 1234 ms, port 3000")).toBe("took 1234 ms, port 3000");
     expect(scrubPhoneNumbers("call 081234567890 now")).toBe("call [phone] now");
   });
+
+  it("masks provider IDs, child bindings, interpolation and errors", () => {
+    const { lines, stream } = capture();
+    const logger = createLogger({ level: "info" }, stream).child({
+      role: "api",
+      headers: { "x-api-key": "private-key" },
+      chatId: 6281234567890,
+    });
+    logger.info(
+      {
+        message: "private-message",
+        config: {
+          DATABASE_URL: "private-db",
+          GOOGLE_GENERATIVE_AI_API_KEY: "private-api",
+          LOG_PSEUDONYM_KEY: "private-hmac",
+          TELEGRAM_BOT_TOKEN: "private-token",
+          WHATSAPP_APP_SECRET: "private-app",
+        },
+      },
+      "received %j",
+      { body: "private-body" },
+    );
+    logger.error(new Error("private-error"));
+    logger.error({ err: new Error("private-stack") }, "request failed");
+    logger.info("received 6281234567890 Bearer private-auth");
+    logger.info("received %s", { body: "private-body" });
+    logger.info({ msg: "private-content" });
+    expect(lines).toHaveLength(6);
+    expect(lines[0]?.role).toBe("api");
+    expect(lines[2]?.msg).toBe("request failed");
+    expect(JSON.stringify(lines)).not.toMatch(/private-|81234567890/);
+  });
 });
 
 describe("pseudonymize", () => {
+  it("rejects missing and weak production keys", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(() => createPseudonymizer(undefined)).toThrow("LOG_PSEUDONYM_KEY");
+      expect(() => createPseudonymizer("short")).toThrow("LOG_PSEUDONYM_KEY");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("is stable for the same key and differs across keys", () => {
     const key = "k".repeat(32);
     expect(pseudonymize("+6281234567890", key)).toBe(pseudonymize("+6281234567890", key));

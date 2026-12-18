@@ -25,18 +25,24 @@ describe("loadConfig", () => {
       PORT: "8080",
       LLM_ALLOW_TRAINING_PROVIDERS: "true",
       OUTBOUND_ENABLED: "0",
-      LLM_EMBEDDING_DIMENSIONS: "384",
+      LLM_EMBEDDING_DIMENSIONS: "768",
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://localhost:6006/v1/traces",
     });
     expect(config.KEEL_ROLES).toEqual(["api", "worker"]);
     expect(config.PORT).toBe(8080);
     expect(config.LLM_ALLOW_TRAINING_PROVIDERS).toBe(true);
     expect(config.OUTBOUND_ENABLED).toBe(false);
-    expect(config.LLM_EMBEDDING_DIMENSIONS).toBe(384);
+    expect(config.LLM_EMBEDDING_DIMENSIONS).toBe(768);
   });
 
   it("treats empty optional values as unset", () => {
-    const config = loadConfig({ ...base, OTEL_EXPORTER_OTLP_ENDPOINT: "", TELEGRAM_BOT_TOKEN: "" });
+    const config = loadConfig({
+      ...base,
+      OTEL_EXPORTER_OTLP_ENDPOINT: "",
+      TELEGRAM_BOT_TOKEN: "",
+      LLM_DAILY_REQUEST_BUDGET: "",
+    });
+    expect(config.LLM_DAILY_REQUEST_BUDGET).toBeUndefined();
     expect(config.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
     expect(config.TELEGRAM_BOT_TOKEN).toBeUndefined();
   });
@@ -96,5 +102,40 @@ describe("loadConfig", () => {
 
   it("rejects a non-postgres database URL", () => {
     expect(parseConfig({ DATABASE_URL: "mysql://localhost/keel" }).ok).toBe(false);
+  });
+
+  it.each([
+    { DATABASE_URL: "postgres://" },
+    { LLM_DAILY_REQUEST_BUDGET: "0" },
+    { LLM_EMBEDDING_DIMENSIONS: "384" },
+    { LLM_DEFAULT_MODEL: "example-latest" },
+    { TELEGRAM_BOT_TOKEN: "first,second" },
+    { WHATSAPP_PHONE_NUMBER_ID: "123 456" },
+  ])("rejects incompatible configuration %o", (input) => {
+    expect(parseConfig({ ...base, ...input }).ok).toBe(false);
+  });
+
+  it.each([
+    { NODE_ENV: "production" },
+    { KEEL_PROFILE: "edge-termux" },
+    { KEEL_PROFILE: "vps-docker" },
+  ])("requires a release and pseudonym key for %o", (input) => {
+    const env = { ...base, ...input };
+    const key = "x".repeat(32);
+    expect(() => loadConfig({ ...env, KEEL_RELEASE: "v1" })).toThrow("LOG_PSEUDONYM_KEY");
+    expect(() => loadConfig({ ...env, LOG_PSEUDONYM_KEY: key })).toThrow("KEEL_RELEASE");
+    expect(loadConfig({ ...env, KEEL_RELEASE: "v1", LOG_PSEUDONYM_KEY: key }).KEEL_RELEASE).toBe(
+      "v1",
+    );
+  });
+
+  it("keeps invalid credentials out of config errors", () => {
+    const result = parseConfig({
+      ...base,
+      LOG_PSEUDONYM_KEY: "private-value",
+      TELEGRAM_BOT_TOKEN: "private-value,second",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).not.toContain("private-value");
   });
 });
