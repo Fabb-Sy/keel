@@ -1,7 +1,7 @@
 # Keel local-docker profile.
 #   pnpm stack:up                      postgres + runtime
-#   docker compose -f infra/compose/compose.yaml --profile tracing up -d   + Arize Phoenix (UI :6006)
-#   docker compose -f infra/compose/compose.yaml --profile llm up -d       + Ollama (:11434)
+#   docker compose --env-file .env -f infra/compose/compose.yaml --profile tracing up -d   + Arize Phoenix (UI :6006)
+#   docker compose --env-file .env -f infra/compose/compose.yaml --profile llm up -d       + Ollama (:11434)
 # Everything binds to 127.0.0.1 only. The database password is a local-development value for a
 # database that is never exposed beyond localhost; override it with POSTGRES_PASSWORD.
 name: keel
