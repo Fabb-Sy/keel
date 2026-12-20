@@ -8,6 +8,14 @@
 
 It is demonstrated on **Demo Academy**, a fictional online course provider. Its support agent answers questions from a knowledge base with citations, refuses what it cannot ground, and hands the conversation to staff when it should. The whole stack runs 24/7 on an Android phone with a zero-rupiah budget.
 
+<p align="center">
+  <img src="docs/assets/webchat-desktop.png" alt="Web chat answering the cheapest course and the reschedule policy from the knowledge base" width="62%" />
+  &nbsp;
+  <img src="docs/assets/webchat-mobile.png" alt="Web chat on a phone in dark mode: an English question answered in English, and a refund request handed off to staff" width="28%" />
+</p>
+
+<p align="center"><sub>The live deployment on the phone, answering with a real model. Left: answers grounded in the price list and the reschedule policy. Right: dark mode on a phone, an English question, and a refund request handed off to staff.</sub></p>
+
 ## Why
 
 Making an LLM answer a question takes an afternoon. Keeping an agent trustworthy for a real business takes much longer:
@@ -22,7 +30,7 @@ Keel is the runtime layer that handles these cases, so each agent only has to de
 
 ## Status
 
-Version **0.1.1**. The support agent is live through the web chat on the phone deployment.
+Version **0.1.2**. The support agent is live through the web chat on the phone deployment.
 
 | Area | State |
 |---|---|
