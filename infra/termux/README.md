@@ -26,6 +26,7 @@ Measured on the reference phone (`aarch64`, Android 11, 8 cores, about 6 GiB RAM
 - [`services/keel-runtime/run`](services/keel-runtime/run) — `runit` service script: loads one env file (`~/keel/.env`, else `~/.config/keel/keel.env`), derives `KEEL_RELEASE` from the `~/keel/current` link, forces `HOST=127.0.0.1`, and marks itself down when no release is deployed yet.
 - [`services/keel-runtime/log/run`](services/keel-runtime/log/run) — `runit` log service (`svlogd -tt $LOGDIR/sv/keel-runtime`).
 - [`boot/start-keel.sh`](boot/start-keel.sh) — Termux:Boot script (`termux-wake-lock` + `service-daemon start`).
+- [`setup-funnel.sh`](setup-funnel.sh) and [`services/keel-tailscale/run`](services/keel-tailscale/run) — Optional public ingress through Tailscale Funnel (section 3).
 - [`deploy.sh`](deploy.sh) — Laptop-side release deployment (validation, HTTPS download, SHA-256, attestation, upload). Streams [`deploy-remote.sh`](deploy-remote.sh) to the phone, which runs the locked drain/migrate/switch/health-gate protocol with automatic rollback (section 4).
 
 ---
@@ -90,32 +91,30 @@ Many Android OEM skins aggressively kill background apps. Toggle these **by hand
 
 Keel listens only on `127.0.0.1:8787` (the run script forces `HOST=127.0.0.1`; the admin API uses `127.0.0.1:3001`). Expose the API with **one** ingress option below; never expose the admin port.
 
-### Option A: Tailscale Userspace Mode + Funnel
+### Option A: Tailscale Funnel (default, verified 2026-12-20)
 
-`pkg search tailscale` in Termux's main package repository returns **no package**, and the official Tailscale Android app (`com.tailscale.ipn`) has no CLI so Tailscale Funnel is unavailable through the Play/F-Droid app alone (`root-repo` applies only to rooted devices).
+Termux has no `tailscale` package and the Android Tailscale app has no Funnel CLI, so Keel runs its own userspace `tailscaled` as a separate tailnet device. Funnel gives a stable `https://<name>.<tailnet>.ts.net` URL with streaming responses, which the web chat needs for Server-Sent Events. Cloudflare quick tunnels (`trycloudflare.com`) do not support Server-Sent Events, so the web chat never receives replies through them.
 
-To test userspace `tailscaled` + Funnel inside Termux (spike candidate A):
+Run [`setup-funnel.sh`](setup-funnel.sh) on the phone and repeat it until it prints the public URL. Each run does the next step:
 
-1. Obtain a `tailscale` / `tailscaled` `linux/arm64` static binary (from `pkgs.tailscale.com` or built via `pkg install golang`) and place them in `$PREFIX/bin/`.
-2. Start `tailscaled` in userspace networking mode:
-   ```sh
-   mkdir -p ~/.local/state/tailscale "$PREFIX/var/run"
-   tailscaled \
-     --tun=userspace-networking \
-     --state="$HOME/.local/state/tailscale/tailscaled.state" \
-     --socket="$PREFIX/var/run/tailscaled.sock" \
-     > "$PREFIX/var/log/tailscaled.log" 2>&1 &
-   ```
-3. Authenticate interactively (do **not** automate — requires browser login):
-   ```sh
-   tailscale --socket="$PREFIX/var/run/tailscaled.sock" up
-   ```
-4. Enable Funnel to proxy public HTTPS (port 443) to Keel (`127.0.0.1:8787`):
-   ```sh
-   tailscale --socket="$PREFIX/var/run/tailscaled.sock" funnel --bg 8787
-   tailscale --socket="$PREFIX/var/run/tailscaled.sock" funnel status
-   ```
-   > **Caveats:** Tailscale Funnel is in beta with non-configurable bandwidth limits, and userspace Funnel in Termux is undocumented — verify reboot survival via Termux:Boot, 24h webhook delivery, coexistence with the Android Tailscale VPN (used for `ssh keel-phone`), Meta webhook verification (`200`), and forwarded client IP headers.
+1. Downloads the pinned official `linux/arm64` build (checksum verified) into `~/keel/tools` and enables the `keel-tailscale` service. State lives in `~/keel/tailscale`.
+2. Prints a login URL. Approve the device in your browser.
+3. Enables Funnel to the runtime port. If Funnel is off for the tailnet it prints the enable link; approve it once.
+4. Sets `WEBCHAT_ALLOWED_ORIGIN` to the Funnel URL and `WEBCHAT_CLIENT_IP_HEADER=X-Forwarded-For` under the deploy lock, then restarts `keel-runtime` when either value changed.
+
+```sh
+scp -r infra/termux/. keel-phone:keel-setup/
+ssh keel-phone 'sh ~/keel-setup/setup-funnel.sh'   # repeat after each browser step
+ssh keel-phone 'sh ~/keel-setup/setup-funnel.sh --remove'   # Funnel off, service down
+```
+
+Notes:
+
+- Android 11+ seccomp kills a process that calls `faccessat2`. Upstream `linux/arm64` Go binaries call it in `exec.LookPath` whenever a candidate exists on `PATH`, so the service and the script run `tailscale`/`tailscaled` with `PATH=/nonexistent`. Userspace networking runs no helper programs.
+- The Funnel route is saved in the daemon state, so it returns after a service restart or reboot (Termux:Boot starts all services).
+- Funnel appends the real client address to `X-Forwarded-For`; Keel reads only the last hop, so a client-supplied header cannot change rate-limit keys.
+- Only the public API port is routed. The admin API stays on `127.0.0.1:3001`.
+- Telegram webhooks use `<url>/webhooks/telegram`; the URL is stable, so register it once.
 
 ### Option B: ngrok Free Plan (Fallback)
 
@@ -157,7 +156,7 @@ The [packaging contract](../../scripts/release/README.md) places `main.js`, `mai
 
 Exit 0 means the requested deployment or dry run passed. Exit 1 indicates a rejected or recovered deployment. Exit 2 requires checking the links, supervisor, health and `GET /admin/drain` before taking further action. Retry undrain on the verified serving version if necessary. SSH and external tools can also return their own error codes. After a connection loss or device crash, inspect state before retrying. Never delete the lock file to force a retry.
 
-Run `bash infra/termux/tests/deploy.sh` on a Linux development machine with Node, GNU tar and coreutils for a disposable rehearsal. Run `bash infra/termux/tests/setup.sh` with Docker for collision checks and a repeat bootstrap against a disposable PostgreSQL 18 cluster. Both scripts simulate Termux paths and supervision.
+Run `bash infra/termux/tests/funnel.sh` for the Funnel setup steps with a simulated `tailscale` CLI. Run `bash infra/termux/tests/deploy.sh` on a Linux development machine with Node, GNU tar and coreutils for a disposable rehearsal. Run `bash infra/termux/tests/setup.sh` with Docker for collision checks and a repeat bootstrap against a disposable PostgreSQL 18 cluster. Both scripts simulate Termux paths and supervision.
 
 ## 5. Troubleshooting
 

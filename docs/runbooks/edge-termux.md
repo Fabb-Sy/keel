@@ -74,7 +74,7 @@ The runtime listens on `127.0.0.1:8787` (`PORT`) and the admin API on `127.0.0.1
 
    `--first-install` skips the drain. It is refused if a `current` release already exists.
 
-7. Expose `127.0.0.1:8787` through **one** ingress: Tailscale Funnel in userspace mode, or the ngrok free plan. The steps are in `infra/termux/README.md`, section 3. Which ingress is the supported one depends on the reliability spike. Until that spike is decided, treat both as **planned**.
+7. Expose `127.0.0.1:8787` through **one** ingress. The supported one is Tailscale Funnel: run `sh ~/keel-setup/setup-funnel.sh` and repeat it after each browser step until it prints the public URL (`infra/termux/README.md`, section 3). ngrok remains a fallback. Do not use Cloudflare quick tunnels: they do not carry Server-Sent Events, so the web chat gets no replies.
 
 ## 2. Deploy a new release
 

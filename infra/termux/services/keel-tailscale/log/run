@@ -1,0 +1,13 @@
+#!/data/data/com.termux/files/usr/bin/sh
+set -eu
+
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export LOGDIR="${LOGDIR:-$PREFIX/var/log}"
+
+svlogger="$PREFIX/share/termux-services/svlogger"
+if [ -x "$svlogger" ]; then
+  exec "$svlogger" "$@"
+fi
+
+mkdir -p "$LOGDIR/sv/keel-tailscale"
+exec svlogd -tt "$LOGDIR/sv/keel-tailscale"

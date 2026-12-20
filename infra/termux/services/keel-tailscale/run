@@ -1,0 +1,25 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Userspace tailscaled for Tailscale Funnel, separate from any Tailscale app on the device. The
+# Funnel route is stored in its state directory, so it returns after a restart.
+set -eu
+umask 077
+exec 2>&1
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+
+KEEL_HOME="$HOME/keel"
+BIN="$KEEL_HOME/tools/tailscaled"
+STATE="$KEEL_HOME/tailscale"
+
+if [ ! -x "$BIN" ] || [ -L "$BIN" ] || [ -L "$STATE" ]; then
+  echo "keel-tailscale: missing $BIN or unsafe $STATE, run setup-funnel.sh"
+  sleep 60
+  exit 1
+fi
+mkdir -p "$STATE"
+
+# Android 11+ seccomp kills processes that call faccessat2, which upstream linux/arm64 Go
+# binaries use in exec.LookPath when a candidate exists on PATH. An empty PATH keeps LookPath
+# from reaching that syscall; userspace networking runs no helper programs.
+exec env PATH=/nonexistent "$BIN" --tun=userspace-networking --statedir="$STATE" \
+  --socket="$STATE/tailscaled.sock" --port=0 --no-logs-no-support
