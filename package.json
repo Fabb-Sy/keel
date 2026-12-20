@@ -1,6 +1,6 @@
 {
   "name": "keel",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Production runtime for business AI agents, demonstrated on the fictional Demo Academy.",
   "license": "MIT",
