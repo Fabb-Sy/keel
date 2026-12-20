@@ -30,8 +30,8 @@ docker compose -f infra/compose/compose.yaml ps
 Optional extras:
 
 ```sh
-docker compose -f infra/compose/compose.yaml --profile tracing up -d   # Phoenix UI on 127.0.0.1:6006
-docker compose -f infra/compose/compose.yaml --profile llm up -d       # Ollama on 127.0.0.1:11434
+docker compose --env-file .env -f infra/compose/compose.yaml --profile tracing up -d   # Phoenix UI on 127.0.0.1:6006
+docker compose --env-file .env -f infra/compose/compose.yaml --profile llm up -d       # Ollama on 127.0.0.1:11434
 ```
 
 Details:
@@ -48,7 +48,7 @@ docker compose -f infra/compose/compose.yaml exec runtime \
 
 The expected output is `{"status":"ok","release":"dev","db":"ok",...}`.
 
-> **Known issue (re-check):** `curl http://127.0.0.1:3000/healthz` from the host currently gets an empty reply. The API binds to `HOST`, which defaults to `127.0.0.1`, and neither the image nor `compose.yaml` sets `HOST=0.0.0.0` for the container, so the port mapping cannot reach it. Use the `exec` check above, or run the runtime on the host (section 5), until the compose file sets `HOST`.
+From the host, `curl http://127.0.0.1:3000/healthz` returns the same report.
 
 Stop the stack with `pnpm stack:down`. It keeps the `keel-pgdata` volume. To start again from an empty database, add `-v`:
 
@@ -95,30 +95,21 @@ Ingest treats the directory as the complete source of truth. The default is `exa
 
 ## 5. Web chat
 
-The compose service does not pass `WEBCHAT_*` or `ADMIN_TOKEN` into the container, so the web chat is disabled there. Run the runtime on the host against the compose database instead:
+The compose service passes the `WEBCHAT_*` settings from `.env` into the container. `pnpm stack:up` reads the repository `.env` through `--env-file .env`, because Compose would otherwise look for it next to `compose.yaml`.
 
-1. Free port 3000:
-
-   ```sh
-   docker compose -f infra/compose/compose.yaml stop runtime
-   ```
-
-2. Add to `.env`:
+1. Add to `.env`:
 
    ```sh
    WEBCHAT_SESSION_SECRET=<openssl rand -hex 32>
-   WEBCHAT_ALLOWED_ORIGIN=http://127.0.0.1:3000
-   ADMIN_TOKEN=<openssl rand -hex 32>      # optional: enables the admin API on 127.0.0.1:3001
-   OUTBOUND_ENABLED=true                   # replies pass the outbound guard only when this is on
+   WEBCHAT_ALLOWED_ORIGIN=http://localhost:3000   # must match the address you open
+   OUTBOUND_ENABLED=true                          # replies pass the outbound guard only when this is on
    ```
 
-3. Start the runtime:
+2. Recreate the runtime so it picks up the change: `pnpm stack:up`.
 
-   ```sh
-   pnpm dev            # tsx watch, loads ../../.env, all roles in one process
-   ```
+3. Open `http://localhost:3000/chat` (also served at `/webchat`).
 
-4. Open `http://127.0.0.1:3000/chat` (also served at `/webchat`).
+To work on the runtime itself, stop the container (`docker compose -f infra/compose/compose.yaml stop runtime`) and run `pnpm dev` on the host. It uses tsx watch, loads `../../.env`, runs all roles in one process and serves the admin API on `127.0.0.1:3001` when `ADMIN_TOKEN` is set. Inside the container the admin API is reachable only through `docker compose exec`.
 
 Each session gets a signed token. The limits are `WEBCHAT_MESSAGES_PER_MINUTE` (6), `WEBCHAT_TURNS_PER_SESSION` (20), `WEBCHAT_SESSIONS_PER_IP_PER_DAY` (5), `WEBCHAT_MAX_ACTIVE_SESSIONS` (20) and `WEBCHAT_GLOBAL_MESSAGES_PER_MINUTE` (5). A limit returns HTTP 429.
 

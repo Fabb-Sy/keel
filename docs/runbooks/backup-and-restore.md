@@ -54,7 +54,7 @@ The dump is encrypted before it leaves the phone. Never write an unencrypted dum
 
    ```sh
    docker compose -f infra/compose/compose.yaml down -v            # destroys the LOCAL volume only
-   docker compose -f infra/compose/compose.yaml up -d --wait postgres
+   docker compose --env-file .env -f infra/compose/compose.yaml up -d --wait postgres
    ```
 
    The image tag (`pgvector/pgvector:0.8.7-pg18`) matches the phone's pgvector `v0.8.7`, so the extension restores at the same version. With `KB_VECTOR_BACKEND=memory` the schema is the same (`real[]`), so the dump restores either way (ADR 0008).

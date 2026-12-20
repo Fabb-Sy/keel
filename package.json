@@ -18,8 +18,8 @@
     "format": "biome check --write .",
     "db:generate": "pnpm --filter @keel/db db:generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/db-migrate.ts",
-    "stack:up": "docker compose -f infra/compose/compose.yaml up -d --build --wait",
-    "stack:down": "docker compose -f infra/compose/compose.yaml down",
+    "stack:up": "docker compose --env-file .env -f infra/compose/compose.yaml up -d --build --wait",
+    "stack:down": "docker compose --env-file .env -f infra/compose/compose.yaml down",
     "hooks:install": "lefthook install"
   },
   "devDependencies": {
