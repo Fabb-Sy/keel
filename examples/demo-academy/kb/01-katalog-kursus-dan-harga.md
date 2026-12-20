@@ -13,7 +13,7 @@ lang: id
 
 ## Jawaban Singkat
 
-Demo Academy menyediakan 5 kelas live online dengan harga mulai dari **Rp600.000** hingga **Rp1.200.000** per batch. Semua harga sudah termasuk akses kelas live, rekaman sesi selama 90 hari, modul latihan, dan e-sertifikat kelulusan bagi peserta yang memenuhi syarat. Cicilan 2x tanpa bunga tersedia untuk kursus dengan harga Rp1.000.000 ke atas.
+Demo Academy menyediakan 5 kelas live online dengan harga mulai dari **Rp600.000** hingga **Rp1.200.000** per batch. Kelas paling murah adalah **Desain Kreatif untuk Remaja (Rp600.000)**, khusus usia 13–17 tahun; untuk peserta dewasa yang paling murah adalah **Public Speaking & Presentasi (Rp650.000)**. Kelas paling mahal adalah **English Conversation Praktis (Rp1.200.000)**. Semua harga sudah termasuk akses kelas live, rekaman sesi selama 90 hari, modul latihan, dan e-sertifikat kelulusan bagi peserta yang memenuhi syarat. Cicilan 2x tanpa bunga tersedia untuk kursus dengan harga Rp1.000.000 ke atas.
 
 ## Daftar Harga dan Spesifikasi Kursus
 
