@@ -156,6 +156,7 @@ export function createWorkerDeps(input: {
     sender,
     agentRunner: services.agentRunner,
     notifier,
+    logger,
     async recordHandoff(row) {
       await db.sql.begin(async (tx) => {
         await lockConversation(tx, row.conversationId);

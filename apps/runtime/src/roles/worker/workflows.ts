@@ -80,6 +80,8 @@ export interface WorkerWorkflowDeps {
   sender: Sender;
   agentRunner: AgentRunner;
   notifier: StaffNotifier;
+  /** Records why an agent step failed (error name only: SDK messages can quote request bodies). */
+  logger?: { warn(obj: Record<string, unknown>, msg: string): void };
   /** Human takeover per conversation; an agent handoff switches it to `human`. */
   recordHandoff(
     input: OutboxEnqueueInput & { conversationId: string; reason: string },
@@ -164,6 +166,14 @@ export function registerWorkerWorkflows(deps: WorkerWorkflowDeps) {
       // Mark the turn handled first, so a failing message cannot block its conversation.
       const transient = isTransientStepError(error);
       const reason = transient ? "agent_unavailable" : "agent_error";
+      deps.logger?.warn(
+        {
+          workflowId: DBOS.workflowID,
+          reason,
+          error: error instanceof Error ? error.name : typeof error,
+        },
+        "agent step failed, handing off",
+      );
       const result = await handoff({ kind: "handoff", agent: "support", reason });
       if (!transient) throw error;
       return result;

@@ -22,7 +22,7 @@ import {
 } from "@keel/db/repos";
 import { createLogger } from "@keel/observability";
 import { startTestPostgres, type TestPostgres } from "@keel/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHAT_QUEUE,
   CHAT_TURN_WORKFLOW,
@@ -809,6 +809,7 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
 
     it("hands off a thrown provider outage without retrying or sending canned text", async () => {
       const chatId = newChatId();
+      const warn = vi.spyOn(logger, "warn");
       let calls = 0;
       agentOutcome = () => {
         calls++;
@@ -817,6 +818,11 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       const event = await receive(chatId, "53", "FAQ");
       const result = await DBOS.retrieveWorkflow(await enqueueTurn(chatId, event)).getResult();
       expect(result).toMatchObject({ status: "handoff", reason: "agent_unavailable" });
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: "agent_unavailable", error: "RetryableError" }),
+        "agent step failed, handing off",
+      );
+      warn.mockRestore();
       expect(calls).toBe(1);
       expect(await modeOf(chatId)).toBe("human");
       expect(telegram.callsFor(chatId)).toBe(0);
