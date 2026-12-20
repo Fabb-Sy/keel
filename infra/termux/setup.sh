@@ -217,8 +217,11 @@ if [ ! -e "$BOOT_DST" ]; then
   boot_tmp="$(mktemp "$HOME/.termux/boot/.20-keel.sh.XXXXXXXX")"
   cp "$BOOT_SRC" "$boot_tmp"
   chmod 700 "$boot_tmp"
-  # Atomic no-clobber even if another script creates the destination now.
-  ln -T -- "$boot_tmp" "$BOOT_DST" || die "boot destination appeared during setup"
+  # Atomic no-clobber rename even if another script creates the destination now. Android's
+  # SELinux policy denies hard links in app storage, so `ln` cannot be used here.
+  mv -Tn -- "$boot_tmp" "$BOOT_DST"
+  [ ! -e "$boot_tmp" ] || die "boot destination appeared during setup"
+  boot_tmp=""
 fi
 if [ -L "$BOOT_DST" ] || ! cmp -s "$BOOT_SRC" "$BOOT_DST"; then die "boot script changed during setup"; fi
 log "Bootstrap complete. Finish configuration in $ENV_FILE before deploying."
