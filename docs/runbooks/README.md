@@ -58,4 +58,4 @@ These are task-oriented operating guides for Keel. Each one says when to use it,
 
 ## Not in scope here
 
-Per-agent runbooks for non-technical staff (support, sales follow-up, retention) are written next to each agent once it is wired into the runtime. That wiring is **planned**: today the runtime answers with a canned agent runner.
+Per-agent runbooks for non-technical staff (support, sales follow-up, retention) are written next to each agent once it is wired into the runtime. The support agent is wired into chat turns; sales follow-up and retention wiring is **planned**.

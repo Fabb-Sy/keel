@@ -14,7 +14,37 @@ import {
   systemClock,
 } from "@keel/core";
 import type { IdentityMatch } from "@keel/db/repos";
-import type { AgentRunner, AgentTurnOutcome, TurnContext } from "./ports.js";
+import {
+  type AgentRunner,
+  type AgentTurnOutcome,
+  createCannedAgentRunner,
+  type TurnContext,
+} from "./ports.js";
+
+/** Thrown by the offline model port: this turn needs a model and none is configured. */
+export class ModelUnavailableError extends Error {
+  constructor() {
+    super("no LLM provider configured");
+    this.name = "ModelUnavailableError";
+  }
+}
+
+/**
+ * Model access for a keyless stack. Generation throws `ModelUnavailableError`, so the runner
+ * answers that turn with the canned reply; embedding reports a failure, so knowledge search falls
+ * back to lexical ranking. Deterministic support routes never call the model and keep working.
+ */
+export function createOfflineLlm(): { forChannel(channel: ChannelKind): LlmPort } {
+  const port: LlmPort = {
+    async generateObject() {
+      throw new ModelUnavailableError();
+    },
+    async embed() {
+      return { ok: false, error: { kind: "budget_exhausted" } };
+    },
+  };
+  return { forChannel: () => port };
+}
 
 const MAX_TEXT = 4_000;
 const MAX_HISTORY = 50;
@@ -96,8 +126,11 @@ export function createSupportAgentRunner(deps: SupportRunnerDeps): AgentRunner {
     });
   }
 
+  const offlineReply = createCannedAgentRunner();
+
   return {
-    async run({ turn, signal }) {
+    async run(input) {
+      const { turn, signal } = input;
       signal.throwIfAborted();
       try {
         const context = await contextFor(turn);
@@ -129,6 +162,10 @@ export function createSupportAgentRunner(deps: SupportRunnerDeps): AgentRunner {
       } catch (error) {
         // SDK and driver exceptions can quote request bodies. DBOS records thrown errors.
         signal.throwIfAborted();
+        if (error instanceof ModelUnavailableError) {
+          deps.logger?.info({ agent: agent.name, action: "canned" }, "agent decision");
+          return offlineReply.run(input);
+        }
         if (isRetryableError(error)) throw new RetryableError("support unavailable");
         throw new Error("support agent failed");
       }

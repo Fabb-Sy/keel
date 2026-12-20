@@ -40,8 +40,8 @@ import { type ApiEnv, parseApiEnv } from "./roles/api/env.js";
 import {
   type AgentRunner,
   type ChannelRegistry,
-  createCannedAgentRunner,
   createLogNotifier,
+  createOfflineLlm,
   createSendFetch,
   createSupportAgentRunner,
   type WorkerServices,
@@ -126,17 +126,17 @@ function buildAgentRunner(input: {
   const { config, logger, db, llm } = input;
   if (!llm) {
     logger.warn(
-      { agentRunner: "canned" },
-      "no LLM provider configured: chat turns get the canned reply, not the support agent",
+      { agentRunner: "support-offline" },
+      "no LLM provider configured: deterministic support routes only, other turns get the canned reply",
     );
-    return createCannedAgentRunner();
+  } else {
+    logger.info({ agentRunner: "support", kbMinScore: config.KB_MIN_SCORE }, "support agent wired");
   }
-  logger.info({ agentRunner: "support", kbMinScore: config.KB_MIN_SCORE }, "support agent wired");
   const students = createStudentDirectory({ sql: db.sql });
   return createSupportAgentRunner({
     identity: students,
     knowledge: buildKnowledge(config, logger.child({ component: "knowledge" }), db),
-    llm,
+    llm: llm ?? createOfflineLlm(),
     // Retention is not wired into the worker yet. Until holdout assignment is persisted, every
     // student reads as holdout, so a retention record can never authorise a send (fail closed).
     students,

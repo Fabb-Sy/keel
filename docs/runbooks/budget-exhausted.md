@@ -24,7 +24,7 @@ The design is in ADR 0004.
 - At **80%** of a slice, background work stops. At **100%**, model calls for that slice are refused. Agents then answer deterministically or hand off, and proactive sends are `cancelled` with reason `budget_exhausted`. Direct replies whose model call already ran are still sent.
 - Provider 429s and timeouts are retried by the DBOS step, then the optional fallback route (`LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL`) is tried. Five consecutive transient failures open that provider's circuit for 60 s.
 
-> Deterministic answers depend on the agents being wired into the runtime, which is **planned**. Today the worker uses a canned runner, so an exhausted slice shows up only in the counters and in cancelled proactive sends. Budget alerts to staff at 80% are also **planned**.
+> Deterministic support routes keep answering without the model. Questions that need the model fall back as described above. Budget alerts to staff at 80% are **planned**.
 
 ## 1. Look at the counters
 

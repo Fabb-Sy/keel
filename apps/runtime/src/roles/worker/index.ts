@@ -56,7 +56,9 @@ export {
 } from "./staff-notifier.js";
 export {
   bindingFor,
+  createOfflineLlm,
   createSupportAgentRunner,
+  ModelUnavailableError,
   type SupportRunnerDeps,
   toTurnOutcome,
 } from "./support-runner.js";

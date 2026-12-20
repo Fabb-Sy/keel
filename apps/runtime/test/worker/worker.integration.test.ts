@@ -600,7 +600,7 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       return workflowId;
     };
 
-    it("logs the canned route once only when keyless and fails on a missing primary", async () => {
+    it("keeps deterministic routes when keyless, logs it once and fails on a missing primary", async () => {
       const lines: string[] = [];
       const log = createLogger(
         { level: "info" },
@@ -624,8 +624,8 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       const run = (runtime: ReturnType<typeof services>) =>
         runtime.worker.agentRunner.run({ turn, signal: new AbortController().signal });
       const keyless = services({});
-      expect((await run(keyless)).kind).toBe("reply");
-      expect((await run(keyless)).kind).toBe("reply");
+      expect(await run(keyless)).toMatchObject({ kind: "handoff", reason: "refund_request" });
+      expect(await run(keyless)).toMatchObject({ kind: "handoff", reason: "refund_request" });
       expect(() => services({ GROQ_API_KEY: "test-only" })).toThrow(/LLM_DEFAULT_MODEL/);
       const configured = services({
         GOOGLE_GENERATIVE_AI_API_KEY: "test-only",
@@ -633,7 +633,9 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       });
       expect(configured.llm?.config.routes.fallback).toBeUndefined();
       expect(await run(configured)).toMatchObject({ kind: "handoff", reason: "refund_request" });
-      expect(lines.filter((line) => line.includes('"agentRunner":"canned"'))).toHaveLength(1);
+      expect(lines.filter((line) => line.includes('"agentRunner":"support-offline"'))).toHaveLength(
+        1,
+      );
       expect(lines.join("")).not.toMatch(/Demo Student 0022|test-only/);
     });
 

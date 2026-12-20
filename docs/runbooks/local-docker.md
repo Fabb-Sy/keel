@@ -122,7 +122,7 @@ The compose service does not pass `WEBCHAT_*` or `ADMIN_TOKEN` into the containe
 
 Each session gets a signed token. The limits are `WEBCHAT_MESSAGES_PER_MINUTE` (6), `WEBCHAT_TURNS_PER_SESSION` (20), `WEBCHAT_SESSIONS_PER_IP_PER_DAY` (5), `WEBCHAT_MAX_ACTIVE_SESSIONS` (20) and `WEBCHAT_GLOBAL_MESSAGES_PER_MINUTE` (5). A limit returns HTTP 429.
 
-> Today the worker answers with a canned agent runner. Wiring the support, sales follow-up and retention agents into the runtime is **planned**.
+> Chat turns run the support agent. Without a provider key, deterministic routes (greetings, handoffs such as refunds, schedule questions) still work and questions that need the model get a fixed acknowledgement. Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env` for grounded answers. Wiring sales follow-up and retention into the worker is **planned**.
 
 To replay synthetic load against the local web chat (loopback only), run:
 

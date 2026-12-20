@@ -17,6 +17,7 @@ import type { IdentityMatch } from "@keel/db/repos";
 import { describe, expect, it } from "vitest";
 import {
   bindingFor,
+  createOfflineLlm,
   createOutboxStaffNotifier,
   createSupportAgentRunner,
   type StaffNotifier,
@@ -61,6 +62,7 @@ function setup(
     matches?: IdentityMatch[];
     hits?: KnowledgeHit[];
     answer?: Record<string, unknown> | "fail" | "transient" | "fatal";
+    offline?: boolean;
   } = {},
 ) {
   const calls = {
@@ -124,12 +126,14 @@ function setup(
   const runner = createSupportAgentRunner({
     identity: { resolve: async () => options.matches ?? [] },
     knowledge,
-    llm: {
-      forChannel: (channel) => {
-        calls.llm.push(channel);
-        return port;
-      },
-    },
+    llm: options.offline
+      ? createOfflineLlm()
+      : {
+          forChannel: (channel) => {
+            calls.llm.push(channel);
+            return port;
+          },
+        },
     students,
     minScore: 0.01,
     clock,
@@ -254,6 +258,30 @@ describe("support agent runner", () => {
     });
     await expect(runner.run({ turn: turn("halo"), signal: controller.signal })).rejects.toThrow();
     expect(calls.llm).toEqual([]);
+  });
+});
+
+describe("support agent runner without an LLM provider", () => {
+  it("keeps deterministic routes: greeting reply and refund handoff", async () => {
+    const { run } = setup({ offline: true });
+    expect(await run(turn("Halo"))).toMatchObject({ kind: "reply", agent: "support" });
+    expect(await run(turn("refund"))).toMatchObject({
+      kind: "handoff",
+      reason: "refund_request",
+      escalation: "ESC-REFUND",
+    });
+  });
+
+  it("answers a question that needs the model with the canned reply, not a handoff", async () => {
+    const { run, calls } = setup({ offline: true });
+    const outcome = await run(turn("Berapa harga kursus desain grafis?"));
+    expect(outcome).toEqual({
+      kind: "reply",
+      agent: "support",
+      text: expect.stringContaining("Tim Demo Academy"),
+    });
+    expect(outcome.kind === "reply" && outcome.text).not.toContain("Rp");
+    expect(calls.knowledge).toEqual(["public"]);
   });
 });
 
