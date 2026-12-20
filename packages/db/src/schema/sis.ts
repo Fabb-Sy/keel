@@ -2,10 +2,12 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -30,6 +32,7 @@ const inList = (column: string, values: readonly string[]) =>
 
 export const STUDENT_STATUSES = ["active", "paused", "inactive"] as const;
 export const SESSION_STATUSES = ["scheduled", "held", "cancelled"] as const;
+export const SESSION_PLATFORMS = ["zoom", "google_meet"] as const;
 export const BOOKING_STATUSES = ["booked", "rescheduled", "cancelled"] as const;
 export const ATTENDANCE_STATUSES = ["present", "absent", "excused"] as const;
 export const CONSENT_SUBJECTS = ["student", "guardian"] as const;
@@ -52,6 +55,11 @@ export const students = sis.table(
     phoneE164: text(),
     telegramChatId: text(),
     email: text(),
+    /**
+     * When an adult student's own contact was verified (FR-26a). Minors are reached through a
+     * guardian, whose verification is `guardians.verified_at`; this stays null for them.
+     */
+    contactVerifiedAt: timestamp({ withTimezone: true }),
     locale: text().notNull().default("id-ID"),
     timezone: text().notNull().default("Asia/Jakarta"),
     status: text().notNull().default("active"),
@@ -113,6 +121,8 @@ export const sessions = sis.table(
     endsAt: timestamp({ withTimezone: true }).notNull(),
     tutorName: text(),
     capacity: integer(),
+    /** Video platform of the live session; null for rows created before migration 0002. */
+    platform: text(),
     status: text().notNull().default("scheduled"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -121,6 +131,10 @@ export const sessions = sis.table(
     index("sessions_course_starts_idx").on(t.courseId, t.startsAt),
     check("sessions_status_check", inList("status", SESSION_STATUSES)),
     check("sessions_time_order_check", sql`ends_at > starts_at`),
+    check(
+      "sessions_platform_check",
+      sql`platform is null or ${inList("platform", SESSION_PLATFORMS)}`,
+    ),
   ],
 );
 
@@ -185,4 +199,62 @@ export const consents = sis.table(
     check("consents_subject_type_check", inList("subject_type", CONSENT_SUBJECTS)),
     check("consents_purpose_check", inList("purpose", CONSENT_PURPOSES)),
   ],
+);
+
+export const LEAD_CHANNELS = ["web", "telegram", "whatsapp"] as const;
+
+/**
+ * Prospects who asked about a course (sales follow-up, RND 5). Synthetic only. `created_at` is the
+ * inquiry time; `booked_at` and `followed_up_at` stop the one-message follow-up. Opt-outs live in
+ * `app.suppressions` keyed by `(channel, chat_id)`, checked again before every send.
+ */
+export const leads = sis.table(
+  "leads",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    externalRef: text().unique("leads_external_ref"),
+    displayName: text().notNull(),
+    courseId: uuid()
+      .notNull()
+      .references(() => courses.id, { onDelete: "restrict" }),
+    channel: text().notNull(),
+    chatId: text().notNull(),
+    phoneE164: text(),
+    email: text(),
+    locale: text().notNull().default("id-ID"),
+    timezone: text().notNull().default("Asia/Jakarta"),
+    /** Sales follow-up consent; revocation keeps the grant time for the audit trail. */
+    consentGrantedAt: timestamp({ withTimezone: true }),
+    consentRevokedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+    bookedAt: timestamp({ withTimezone: true }),
+    followedUpAt: timestamp({ withTimezone: true }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("leads_channel_chat").on(t.channel, t.chatId),
+    index("leads_course_created_idx").on(t.courseId, t.createdAt),
+    check("leads_channel_check", inList("channel", LEAD_CHANNELS)),
+    check(
+      "leads_consent_order_check",
+      sql`consent_revoked_at is null or (consent_granted_at is not null and consent_revoked_at >= consent_granted_at)`,
+    ),
+  ],
+);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/**
+ * Rows written by the synthetic seed, with a SHA-256 digest of their stored content. The seed
+ * refuses to overwrite a row it does not own or whose digest changed (an operator edit), and
+ * prunes only rows it owns. Managed by migration 0002; earlier seeds created it themselves.
+ */
+export const seedOwnership = sis.table(
+  "seed_ownership",
+  {
+    tableName: text().notNull(),
+    rowId: uuid().notNull(),
+    rowHash: bytea().notNull(),
+  },
+  (t) => [primaryKey({ name: "seed_ownership_pkey", columns: [t.tableName, t.rowId] })],
 );

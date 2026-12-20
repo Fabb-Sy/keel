@@ -46,8 +46,7 @@ describe("seed and ingest against real Postgres", { timeout: 30_000 }, () => {
 
   // Each test owns a fresh cohort in the scratch database, including single-test runs.
   beforeEach(async () => {
-    await client.sql`truncate sis.courses, sis.students, sis.consents, app.suppressions cascade`;
-    await client.sql`drop table if exists sis.seed_ownership`;
+    await client.sql`truncate sis.courses, sis.students, sis.consents, sis.leads, app.suppressions, sis.seed_ownership cascade`;
   });
 
   const count = async (table: string) =>
@@ -78,6 +77,30 @@ describe("seed and ingest against real Postgres", { timeout: 30_000 }, () => {
     expect(await count("sis.students")).toBe(expected.rows.students.length);
   });
 
+  it("needs the migrated ownership table and never creates schema itself", async () => {
+    await client.sql`alter table sis.seed_ownership rename to seed_ownership_moved`;
+    try {
+      await expect(runSeed({ db: client.db, input })).rejects.toThrow(
+        /run the database migrations first/,
+      );
+      expect(await count("sis.students")).toBe(0);
+      const [table] = await client.sql`select to_regclass('sis.seed_ownership') as t`;
+      expect(table?.t).toBeNull();
+    } finally {
+      await client.sql`alter table sis.seed_ownership_moved rename to seed_ownership`;
+    }
+  });
+
+  it("stores adult contact verification and session platforms", async () => {
+    await runSeed({ db: client.db, input });
+    const [verified] = await client.sql<{ adults: number; minors: number }[]>`
+      select count(*) filter (where is_adult and contact_verified_at is not null)::int as adults,
+             count(*) filter (where not is_adult and contact_verified_at is not null)::int as minors
+      from sis.students`;
+    const expectedAdults = expected.profiles.filter((p) => !p.isMinor && p.contactVerified).length;
+    expect(verified).toEqual({ adults: expectedAdults, minors: 0 });
+  });
+
   it("rejects contact overrides before any writes", async () => {
     const { rows } = generateCohort(input);
     const guardian = rows.guardians[0];
@@ -89,6 +112,51 @@ describe("seed and ingest against real Postgres", { timeout: 30_000 }, () => {
     expect(await count("sis.students")).toBe(0);
   });
 
+  it("rejects a suppression ID collision that would silently skip a different chat", async () => {
+    const rows = generateCohort(input).rows;
+    const suppression = rows.suppressions[0];
+    if (!suppression) throw new Error("expected an opt-out");
+    await client.sql`insert into app.suppressions (id,channel,chat_id,reason,source)
+      values (${suppression.id},'telegram','synth_learner_9999','opt_out','staff')`;
+    await expect(writeCohort(client.db, rows)).rejects.toThrow();
+    expect(await count("sis.students")).toBe(0);
+    expect(await count("app.suppressions")).toBe(1);
+  });
+
+  it("rejects mismatched lead contacts, missing opt-outs and unowned or edited leads", async () => {
+    const options = {
+      ...input,
+      config: {
+        ...input.config,
+        sales_leads: {
+          total_leads: 3,
+          followup_window_hours: 24,
+          booked_without_followup_ratio: 0,
+          lead_consent_ratio: 1,
+          lead_opted_out_ratio: 1,
+        },
+      },
+    };
+    const rows = generateCohort(options).rows;
+    const lead = rows.leads[0];
+    if (!lead) throw new Error("missing lead");
+    const changed = structuredClone(rows);
+    changed.leads[0] = { ...lead, channel: "telegram", chatId: "synth_learner_0001" };
+    await expect(writeCohort(client.db, changed)).rejects.toThrow("invalid synthetic lead");
+    await expect(writeCohort(client.db, { ...rows, suppressions: [] })).rejects.toThrow(
+      "invalid synthetic lead",
+    );
+    await writeCohort(client.db, rows);
+    await client.sql`update sis.leads set booked_at=now() where id=${lead.id}`;
+    await expect(writeCohort(client.db, rows)).rejects.toThrow(/seed conflict in leads/);
+    await client.sql`delete from sis.seed_ownership where table_name='leads' and row_id=${lead.id}`;
+    await expect(writeCohort(client.db, rows)).rejects.toThrow(/seed conflict in leads/);
+    await writeCohort(client.db, { ...rows, leads: [], suppressions: [] }, { prune: true });
+    expect(
+      await client.sql`select id from app.suppressions where channel=${lead.channel} and chat_id=${lead.chatId}`,
+    ).toHaveLength(1);
+  });
+
   it("recreates identical database rows across clean loads of the full seed", async () => {
     const dir = fileURLToPath(new URL("../../../examples/demo-academy/seed", import.meta.url));
     const options = { db: client.db, dir, referenceDate: "2028-03-01" };
@@ -96,9 +164,11 @@ describe("seed and ingest against real Postgres", { timeout: 30_000 }, () => {
       client.sql`select table_name, count(*)::int as n, md5(string_agg(encode(row_hash,'hex'),'' order by row_id)) as digest from sis.seed_ownership group by table_name order by table_name`;
     await runSeed(options);
     const first = await snapshot();
-    expect(first).toHaveLength(8);
+    // Eight cohort tables plus the 60 sales leads of the demo config.
+    expect(first).toHaveLength(9);
+    expect(first.find((row) => row.table_name === "leads")?.n).toBe(60);
     expect(totals(await runSeed({ ...options, prune: true }))).toEqual({ inserted: 0, updated: 0 });
-    await client.sql`truncate sis.courses, sis.students, sis.consents, app.suppressions, sis.seed_ownership cascade`;
+    await client.sql`truncate sis.courses, sis.students, sis.consents, sis.leads, app.suppressions, sis.seed_ownership cascade`;
     await runSeed(options);
     expect(await snapshot()).toEqual(first);
   });

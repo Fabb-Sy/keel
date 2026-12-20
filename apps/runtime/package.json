@@ -13,6 +13,7 @@
   "dependencies": {
     "@dbos-inc/dbos-sdk": "5.8.0",
     "@hono/node-server": "2.1.13",
+    "@keel/agents": "workspace:*",
     "@keel/channels": "workspace:*",
     "@keel/config": "workspace:*",
     "@keel/core": "workspace:*",

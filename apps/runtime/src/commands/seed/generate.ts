@@ -2,7 +2,12 @@ import type { schema } from "@keel/db";
 import { addDays, birthDateFor, classDays, wibInstant } from "./calendar.js";
 import type { CourseSpec, SeedInput, SessionTemplate } from "./config.js";
 import { SeedInputError } from "./config.js";
-import { syntheticEmail, syntheticPhone, syntheticTelegramChatId } from "./contacts.js";
+import {
+  syntheticEmail,
+  syntheticLeadChatId,
+  syntheticPhone,
+  syntheticTelegramChatId,
+} from "./contacts.js";
 import { allocate, createRng, seedUuid } from "./prng.js";
 
 export type CourseRow = typeof schema.courses.$inferInsert & { id: string };
@@ -13,6 +18,7 @@ export type BookingRow = typeof schema.bookings.$inferInsert & { id: string };
 export type AttendanceRow = typeof schema.attendance.$inferInsert & { id: string };
 export type ConsentRow = typeof schema.consents.$inferInsert & { id: string };
 export type SuppressionRow = typeof schema.suppressions.$inferInsert & { id: string };
+export type LeadRow = typeof schema.leads.$inferInsert & { id: string; externalRef: string };
 
 export type AttendancePattern =
   | "consistent_attender"
@@ -61,6 +67,7 @@ export interface SeedRows {
   bookings: BookingRow[];
   attendance: AttendanceRow[];
   consents: ConsentRow[];
+  leads: LeadRow[];
   suppressions: SuppressionRow[];
 }
 
@@ -95,6 +102,8 @@ export interface GenerateOptions {
 export const SEED_SOURCE = "synthetic_seed";
 /** Prefix of `sis.students.external_ref` for seeded students. */
 export const STUDENT_REF_PREFIX = "demo-stu-";
+/** Prefix of `sis.leads.external_ref` for seeded sales leads. */
+export const LEAD_REF_PREFIX = "demo-lead-";
 
 /**
  * Retention experiment arm, assigned by a stable hash of the student id. Any component can
@@ -176,6 +185,7 @@ export function generateCohort(input: SeedInput, options: GenerateOptions = {}):
           ...audit,
           tutorName: `Demo Tutor ${input.templates.indexOf(template) + 1}`,
           capacity: course.max_students_per_batch,
+          platform: template.platform ?? null,
           status: ordinal < heldCount ? "held" : "scheduled",
         };
       });
@@ -299,6 +309,7 @@ export function generateCohort(input: SeedInput, options: GenerateOptions = {}):
     bookings: [],
     attendance: [],
     consents: [],
+    leads: [],
     suppressions: [],
   };
   const profiles: StudentProfile[] = [];
@@ -344,6 +355,7 @@ export function generateCohort(input: SeedInput, options: GenerateOptions = {}):
           ? syntheticTelegramChatId(contactRules.telegram_username_prefix, seq)
           : null,
       email: minor ? null : syntheticEmail(contactRules.email_domain, `student.${label}`),
+      contactVerifiedAt: null,
       locale: "id-ID",
       timezone: config.timezone,
       status: isPaused ? "paused" : "active",
@@ -394,6 +406,9 @@ export function generateCohort(input: SeedInput, options: GenerateOptions = {}):
     } else {
       contactVerified = channelRng.chance(config.channels.verified_contact_ratio);
       consentSubject = { type: "student", id: studentId, key: `student:${externalRef}` };
+      // Adults are their own contact: verification is stored on the student row (FR-26a).
+      const student = rows.students.at(-1);
+      if (student && contactVerified) student.contactVerifiedAt = enrolledAt;
     }
 
     // Attendance marks for held sessions.
@@ -553,12 +568,82 @@ export function generateCohort(input: SeedInput, options: GenerateOptions = {}):
     profiles.push(profile);
   }
 
+  rows.leads = generateLeads(input, { asOf, courseRowId });
+  for (const lead of rows.leads) {
+    if (lead.consentRevokedAt) {
+      rows.suppressions.push({
+        id: seedUuid(`suppression:${lead.channel}:${lead.chatId}`),
+        channel: lead.channel,
+        chatId: lead.chatId,
+        createdAt: lead.consentRevokedAt,
+        reason: "opt_out",
+        source: SEED_SOURCE,
+      });
+    }
+  }
+
   return {
     referenceDate,
     rows,
     profiles,
     summary: summarize(profiles, experiment.max_weekly_candidates),
   };
+}
+
+/**
+ * Synthetic sales leads (`sales_leads` in the cohort config): people who asked about a course in
+ * the last `1.5 × followup_window_hours`, so a scan at the reference date sees leads that are too
+ * early, inside the follow-up window and expired. Some booked on their own; nobody has been
+ * followed up yet. An opted-out lead keeps the consent grant with a revocation and gets a
+ * suppression row, like students. Uses its own random stream, so student rows are unaffected.
+ */
+function generateLeads(
+  input: SeedInput,
+  context: { asOf: Date; courseRowId: ReadonlyMap<string, string> },
+): LeadRow[] {
+  const { config } = input;
+  const cfg = config.sales_leads;
+  if (!cfg) return [];
+  const rng = createRng(`${config.seed}:leads`);
+  const rules = config.cohort.synthetic_contact_rules;
+  const weights = config.channels.primary_channel_weights;
+  const asOfMs = context.asOf.getTime();
+  const spanMinutes = Math.round(cfg.followup_window_hours * 1.5 * 60);
+  const leads: LeadRow[] = [];
+  for (let seq = 1; seq <= cfg.total_leads; seq++) {
+    const label = String(seq).padStart(4, "0");
+    const externalRef = `${LEAD_REF_PREFIX}${label}`;
+    const course = rng.weighted(config.cohort.course_enrollment_weights);
+    const pick = rng.weighted(weights);
+    const channel = pick === "web_chat" ? "web" : pick === "telegram" ? "telegram" : "whatsapp";
+    const phone = syntheticPhone("lead", seq);
+    const createdAt = new Date(asOfMs - rng.int(30, spanMinutes) * 60_000);
+    const minutesSince = Math.max(1, Math.floor((asOfMs - createdAt.getTime()) / 60_000) - 1);
+    const booked = rng.chance(cfg.booked_without_followup_ratio);
+    const consent = rng.chance(cfg.lead_consent_ratio);
+    const optedOut = rng.chance(cfg.lead_opted_out_ratio);
+    const after = () => new Date(createdAt.getTime() + rng.int(1, minutesSince) * 60_000);
+    leads.push({
+      id: seedUuid(`lead:${externalRef}`),
+      externalRef,
+      displayName: `Demo Lead ${label}`,
+      courseId: context.courseRowId.get(course) as string,
+      channel,
+      chatId: channel === "whatsapp" ? phone.slice(1) : syntheticLeadChatId(channel, seq),
+      phoneE164: channel === "whatsapp" ? phone : null,
+      email: syntheticEmail(rules.email_domain, `lead.${label}`),
+      locale: "id-ID",
+      timezone: config.timezone,
+      // An opt-out implies an earlier grant, so the revocation keeps an audit trail.
+      consentGrantedAt: consent || optedOut ? createdAt : null,
+      consentRevokedAt: optedOut ? after() : null,
+      createdAt,
+      bookedAt: booked ? after() : null,
+      followedUpAt: null,
+      updatedAt: context.asOf,
+    });
+  }
+  return leads;
 }
 
 /**

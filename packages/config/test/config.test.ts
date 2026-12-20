@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_LLM_MODEL, loadConfig, parseConfig } from "../src/index.js";
+import {
+  ConfigError,
+  DEFAULT_KB_MIN_SCORE,
+  DEFAULT_LLM_MODEL,
+  loadConfig,
+  parseConfig,
+} from "../src/index.js";
 
 const base = { DATABASE_URL: "postgres://keel:keel@localhost:5432/keel" };
 
@@ -137,5 +143,41 @@ describe("loadConfig", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).not.toContain("private-value");
+  });
+
+  it("parses the retrieval threshold and staff chat, empty meaning the defaults", () => {
+    const defaults = loadConfig({ ...base, KB_MIN_SCORE: "", TELEGRAM_STAFF_CHAT_ID: "" });
+    expect(defaults.KB_MIN_SCORE).toBe(DEFAULT_KB_MIN_SCORE);
+    expect(defaults.TELEGRAM_STAFF_CHAT_ID).toBeUndefined();
+    const set = loadConfig({
+      ...base,
+      KB_MIN_SCORE: "0.015",
+      TELEGRAM_STAFF_CHAT_ID: "-1001234567890",
+    });
+    expect(set.KB_MIN_SCORE).toBe(0.015);
+    expect(set.TELEGRAM_STAFF_CHAT_ID).toBe("-1001234567890");
+    expect(
+      loadConfig({ ...base, TELEGRAM_STAFF_CHAT_ID: "@demo_staff" }).TELEGRAM_STAFF_CHAT_ID,
+    ).toBe("@demo_staff");
+    for (const bad of [
+      { KB_MIN_SCORE: "-0.1" },
+      { KB_MIN_SCORE: "high" },
+      { KB_MIN_SCORE: "2" },
+      { KB_MIN_SCORE: "0x0" },
+    ]) {
+      expect(parseConfig({ ...base, ...bad }).ok).toBe(false);
+    }
+    for (const invalid of [
+      "staff room",
+      "0",
+      "-0",
+      "01",
+      "4503599627370496",
+      "-99999999999999999",
+      "@ab",
+      "@staff,@other",
+    ]) {
+      expect(parseConfig({ ...base, TELEGRAM_STAFF_CHAT_ID: invalid }).ok).toBe(false);
+    }
   });
 });

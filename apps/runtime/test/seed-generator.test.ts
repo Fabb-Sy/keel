@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { assignHoldout, evaluateRetentionEligibility } from "@keel/agents";
 import { parsePhoneNumber, SessionId, StudentId } from "@keel/core";
 import { SMALL_COHORT_SEED } from "@keel/testing/fixtures";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { assignHoldout, evaluateRetentionEligibility } from "../../../packages/agents/src/index.js";
 import {
   addDays,
   ageOn,
@@ -195,7 +195,9 @@ describe("generateCohort on the Demo Academy seed", { timeout: 30_000 }, () => {
       bookings: 2592,
       attendance: 1582,
       consents: 755,
-      suppressions: 19,
+      // 19 student opt-outs plus 4 opted-out sales leads.
+      leads: 60,
+      suppressions: 23,
     });
   });
 
@@ -335,7 +337,71 @@ describe("generateCohort on the Demo Academy seed", { timeout: 30_000 }, () => {
       else expect(guardianIds.has(consent.subjectId)).toBe(true);
     }
     const suppressed = cohort.profiles.filter((p) => p.optedOut);
-    expect(cohort.rows.suppressions).toHaveLength(suppressed.length);
+    const leadChats = new Set(cohort.rows.leads.map((lead) => `${lead.channel}:${lead.chatId}`));
+    const studentSuppressions = cohort.rows.suppressions.filter(
+      (row) => !leadChats.has(`${row.channel}:${row.chatId}`),
+    );
+    expect(studentSuppressions).toHaveLength(suppressed.length);
+  });
+
+  it("stores adult contact verification on the student row, never for minors", () => {
+    const byId = new Map(cohort.rows.students.map((s) => [s.id, s]));
+    for (const p of cohort.profiles) {
+      const student = byId.get(p.studentId);
+      if (!student) throw new Error("student missing");
+      if (p.isMinor) expect(student.contactVerifiedAt).toBeNull();
+      else expect(student.contactVerifiedAt).toEqual(p.contactVerified ? student.enrolledAt : null);
+    }
+    expect(cohort.rows.students.some((s) => s.contactVerifiedAt)).toBe(true);
+  });
+
+  it("copies the session platform from the template", () => {
+    expect(new Set(cohort.rows.sessions.map((s) => s.platform))).toEqual(
+      new Set(["zoom", "google_meet"]),
+    );
+  });
+
+  it("seeds the configured synthetic sales leads", () => {
+    const cfg = input.config.sales_leads;
+    if (!cfg) throw new Error("demo config defines sales_leads");
+    const { leads } = cohort.rows;
+    expect(leads).toHaveLength(cfg.total_leads);
+    expect(new Set(leads.map((l) => l.id)).size).toBe(leads.length);
+    expect(new Set(leads.map((l) => `${l.channel}:${l.chatId}`)).size).toBe(leads.length);
+    const courseIds = new Set(cohort.rows.courses.map((c) => c.id));
+    const asOf = wibInstant(cohort.referenceDate, "00:00").getTime();
+    const domain = input.config.cohort.synthetic_contact_rules.email_domain;
+    for (const lead of leads) {
+      expect(lead.displayName).toMatch(/^Demo Lead \d{4}$/);
+      expect(courseIds.has(lead.courseId)).toBe(true);
+      expect(lead.email?.endsWith(`@${domain}`)).toBe(true);
+      if (lead.channel === "whatsapp") {
+        expect(isSyntheticPhone(lead.phoneE164 ?? "")).toBe(true);
+        expect(lead.chatId).toBe(lead.phoneE164?.slice(1));
+      } else {
+        expect(lead.phoneE164).toBeNull();
+        expect(lead.chatId).toMatch(/^synth_(web_)?lead_\d{4}$/);
+      }
+      const created = (lead.createdAt as Date).getTime();
+      expect(created).toBeLessThan(asOf);
+      expect(created).toBeGreaterThanOrEqual(asOf - cfg.followup_window_hours * 1.5 * 3_600_000);
+      for (const later of [lead.bookedAt, lead.consentRevokedAt]) {
+        if (later) {
+          expect(later.getTime()).toBeGreaterThan(created);
+          expect(later.getTime()).toBeLessThan(asOf);
+        }
+      }
+      if (lead.consentRevokedAt) expect(lead.consentGrantedAt).toEqual(lead.createdAt);
+      expect(lead.followedUpAt).toBeNull();
+      const suppressed = cohort.rows.suppressions.some(
+        (row) => row.channel === lead.channel && row.chatId === lead.chatId,
+      );
+      expect(suppressed).toBe(lead.consentRevokedAt !== null);
+    }
+    // Every follow-up state is represented: booked, consented, opted out and still open.
+    expect(leads.some((l) => l.bookedAt)).toBe(true);
+    expect(leads.some((l) => l.consentGrantedAt && !l.consentRevokedAt && !l.bookedAt)).toBe(true);
+    expect(leads.some((l) => l.consentRevokedAt)).toBe(true);
   });
 
   it("agrees with the retention agent using actual sessions, consents and suppressions", () => {
@@ -379,7 +445,8 @@ describe("generateCohort on the Demo Academy seed", { timeout: 30_000 }, () => {
           contact: {
             kind: guardian ? "guardian" : "student",
             firstName: recipient.fullName,
-            verified: guardian ? !!guardian.verifiedAt : p.contactVerified,
+            // Adult verification now comes from the stored column, not the profile.
+            verified: guardian ? !!guardian.verifiedAt : !!student.contactVerifiedAt,
             isAdult: !!guardian || !!student.isAdult,
             suppressed,
             retentionConsent: rows.consents.some(

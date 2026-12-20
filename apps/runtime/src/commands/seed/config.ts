@@ -79,6 +79,16 @@ export const cohortConfigSchema = z.object({
     outcome_window_days: z.number().int().positive(),
     simulated_return_rates: z.object({ treatment: share, holdout: share }),
   }),
+  /** Synthetic sales leads (`sis.leads`). Optional: a cohort without it seeds no leads. */
+  sales_leads: z
+    .object({
+      total_leads: z.number().int().min(0).max(9_999),
+      followup_window_hours: z.number().int().positive(),
+      booked_without_followup_ratio: share,
+      lead_consent_ratio: share,
+      lead_opted_out_ratio: share,
+    })
+    .optional(),
 });
 
 export const courseSchema = z.object({
@@ -110,6 +120,8 @@ export const sessionTemplateSchema = z.object({
   duration_minutes: z.number().int().positive(),
   session_count: z.number().int().positive(),
   instructor_name: z.string().min(1),
+  /** Video platform; older seed files without it leave `sis.sessions.platform` null. */
+  platform: z.enum(["zoom", "google_meet"]).optional(),
 });
 
 export const sessionTemplatesFileSchema = z.object({

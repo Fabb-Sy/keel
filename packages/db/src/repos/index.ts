@@ -60,6 +60,15 @@ export {
   type StatusEventsRepo,
 } from "./status-events.js";
 export {
+  createStudentDirectory,
+  type DirectoryAttendance,
+  type DirectoryLookupError,
+  type DirectoryRetentionRecord,
+  type DirectorySession,
+  type PgStudentDirectory,
+  type StudentDirectoryDeps,
+} from "./student-directory.js";
+export {
   createSuppressionsRepo,
   type SuppressionInput,
   type SuppressionsRepo,

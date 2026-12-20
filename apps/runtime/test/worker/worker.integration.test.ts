@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DBOS, Error as DBOSErrors } from "@dbos-inc/dbos-sdk";
 import { createWebChatChannel } from "@keel/channels";
-import { parseConfig } from "@keel/config";
+import { loadConfig, parseConfig } from "@keel/config";
 import {
   type ChannelKind,
   eventKey,
@@ -12,6 +12,7 @@ import {
 import { createDb, type DbClient, runMigrations, sourceMigrationsFolder } from "@keel/db";
 import {
   conversationIdFor,
+  createConversationControlsRepo,
   createInboxRepo,
   createOutboxRepo,
   createPendingActionsRepo,
@@ -50,6 +51,7 @@ import { createFakeChannel, createFakeFlags, createRecordingNotifier, newChatId 
 // Real PostgreSQL 18 (TEST_DATABASE_URL or Testcontainers) and a real DBOS executor.
 const logger = createLogger({ level: "silent" });
 const FAST_SEND = { ...SEND_STEP_CONFIG, intervalSeconds: 0.05, backoffRate: 1 };
+const STAFF_CHAT = "-1009990001";
 
 describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () => {
   let pg: TestPostgres;
@@ -89,6 +91,7 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
         channels: { telegram: telegram.channel, whatsapp: whatsapp.channel },
         agentRunner,
         notifier,
+        staffChatId: STAFF_CHAT,
         flags,
         budgetExhausted: async () => budget.proactiveExhausted,
         proactiveEligibility: async () => null,
@@ -387,6 +390,26 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       }
     });
 
+    it("cancels a schedule when the original verified chat is reassigned", async () => {
+      const chatId = newChatId();
+      const studentId = randomUUID();
+      await db.sql`insert into sis.students (id,full_name,is_adult,telegram_chat_id,contact_verified_at)
+        values (${studentId},'Demo Student 0001',true,${chatId},now())`;
+      const purpose = `support:schedule:${studentId}`;
+      expect(await runSend(await enqueueReply(chatId, "telegram", purpose))).toMatchObject({
+        state: "sent",
+      });
+      const pending = await enqueueReply(chatId, "telegram", purpose);
+      await db.sql`update sis.students set telegram_chat_id = null where id = ${studentId}`;
+      await db.sql`insert into sis.students (full_name,is_adult,telegram_chat_id,contact_verified_at)
+        values ('Demo Student 0002',true,${chatId},now())`;
+      expect(await runSend(pending)).toMatchObject({
+        state: "cancelled",
+        reason: "binding_changed",
+      });
+      expect(telegram.callsFor(chatId)).toBe(1);
+    });
+
     it("refuses proactive outreach without a current eligibility decision", async () => {
       const chatId = newChatId();
       const worker = createWorkerDeps({
@@ -577,6 +600,43 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       return workflowId;
     };
 
+    it("logs the canned route once only when keyless and fails on a missing primary", async () => {
+      const lines: string[] = [];
+      const log = createLogger(
+        { level: "info" },
+        {
+          write(line) {
+            lines.push(line);
+          },
+        },
+      );
+      const services = (settings: Record<string, string>) =>
+        createRuntimeServices({
+          db,
+          config: loadConfig({ DATABASE_URL: pg.url, ...settings }),
+          logger: log,
+          env: {},
+        });
+      const chatId = newChatId();
+      await receive(chatId, "54", "Saya mau refund Demo Student 0022");
+      const turn = await deps.turns.nextUnanswered(conversationIdFor("telegram", chatId));
+      if (!turn) throw new Error("missing turn");
+      const run = (runtime: ReturnType<typeof services>) =>
+        runtime.worker.agentRunner.run({ turn, signal: new AbortController().signal });
+      const keyless = services({});
+      expect((await run(keyless)).kind).toBe("reply");
+      expect((await run(keyless)).kind).toBe("reply");
+      expect(() => services({ GROQ_API_KEY: "test-only" })).toThrow(/LLM_DEFAULT_MODEL/);
+      const configured = services({
+        GOOGLE_GENERATIVE_AI_API_KEY: "test-only",
+        LLM_ALLOW_TRAINING_PROVIDERS: "true",
+      });
+      expect(configured.llm?.config.routes.fallback).toBeUndefined();
+      expect(await run(configured)).toMatchObject({ kind: "handoff", reason: "refund_request" });
+      expect(lines.filter((line) => line.includes('"agentRunner":"canned"'))).toHaveLength(1);
+      expect(lines.join("")).not.toMatch(/Demo Student 0022|test-only/);
+    });
+
     it("ignores approval inbox rows and concurrent duplicate enqueues", async () => {
       const chatId = newChatId();
       const button = await receive(chatId, "cb-1", "button");
@@ -638,7 +698,12 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       expect((await outbox.get(OutboxKey(`reply:${event.id}`)))?.state).toBe("cancelled");
     });
 
-    it("hands off without text: staff alerted, nothing sent", async () => {
+    const modeOf = async (chatId: string) =>
+      createConversationControlsRepo({ sql: db.sql }).getMode(
+        conversationIdFor("telegram", chatId),
+      );
+
+    it("hands off without text: staff alerted, nothing sent, human control", async () => {
       const chatId = newChatId();
       agentOutcome = () => ({ kind: "handoff", agent: "support", reason: "dispute" });
       const event = await receive(chatId, "40", "Saya mau komplain tagihan");
@@ -646,6 +711,145 @@ describe("worker role: send protocol, guards, workflows (DBOS + Postgres)", () =
       expect(result).toMatchObject({ status: "handoff", reason: "dispute" });
       expect(alerts).toContainEqual(expect.objectContaining({ kind: "handoff", ref: event.id }));
       expect(telegram.callsFor(chatId)).toBe(0);
+      expect(await modeOf(chatId)).toBe("human");
+    });
+
+    it("takes over and sends one handoff notice and one staff alert", async () => {
+      const chatId = newChatId();
+      agentOutcome = () => ({
+        kind: "handoff",
+        agent: "support",
+        reason: "refund_request",
+        escalation: "ESC-REFUND",
+        text: "Baik, saya teruskan ke staf Demo Academy.",
+      });
+      const event = await receive(chatId, "50", "refund");
+      const result = await DBOS.retrieveWorkflow(await enqueueTurn(chatId, event)).getResult();
+      expect(result).toMatchObject({ status: "handoff", send: { state: "sent" } });
+      expect(telegram.callsFor(chatId)).toBe(1);
+      expect(await modeOf(chatId)).toBe("human");
+      const row = await db.sql<{ state: string; body: string; purpose: string; chatId: string }[]>`
+        select state, body, purpose, chat_id as "chatId" from app.outbox_messages
+        where key = ${`staff:handoff:${event.id}`}`;
+      expect(row).toEqual([
+        {
+          state: "sent",
+          purpose: "staff:alert",
+          chatId: STAFF_CHAT,
+          body: expect.stringContaining("refund_request, ESC-REFUND"),
+        },
+      ]);
+
+      // The next message in the taken-over conversation is not answered by the agent.
+      let ran = false;
+      agentOutcome = () => {
+        ran = true;
+        return { kind: "reply", agent: "support", text: "x" };
+      };
+      const next = await receive(chatId, "51", "halo?");
+      const skipped = await DBOS.retrieveWorkflow(await enqueueTurn(chatId, next)).getResult();
+      expect(skipped).toMatchObject({ status: "skipped", reason: "human_control" });
+      expect(ran).toBe(false);
+    }, 30_000);
+
+    it("survives lost checkpoints before and after the handoff send", async () => {
+      const chatId = newChatId();
+      const event = await receive(chatId, "52", "refund");
+      const key = OutboxKey(`reply:${event.id}`);
+      const notice = {
+        channel: "telegram" as const,
+        chatId,
+        conversationId: conversationIdFor("telegram", chatId),
+        key,
+        body: "Baik, saya teruskan.",
+        reason: "refund_request",
+      };
+      await deps.recordHandoff(notice);
+      expect(await modeOf(chatId)).toBe("human");
+      expect((await outbox.get(key))?.state).toBe("pending");
+      await deps.recordHandoff(notice);
+      expect(await deps.sender.attempt(key)).toMatchObject({ state: "sent", claimed: true });
+      // A crash after acceptance but before DBOS records the step replays the same key.
+      await deps.recordHandoff(notice);
+      expect(await deps.sender.attempt(key)).toMatchObject({ state: "sent", claimed: false });
+      expect(telegram.callsFor(chatId)).toBe(1);
+      expect(await modeOf(chatId)).toBe("human");
+    });
+
+    it("blocks a delayed handoff notice after an independent staff takeover", async () => {
+      const chatId = newChatId();
+      const conversationId = conversationIdFor("telegram", chatId);
+      const key = OutboxKey(`reply:${randomUUID()}`);
+      const notice = {
+        channel: "telegram" as const,
+        chatId,
+        conversationId,
+        key,
+        body: "Notice",
+        reason: "dispute",
+      };
+      await deps.recordHandoff(notice);
+      await createConversationControlsRepo({ sql: db.sql }).setMode({
+        conversationId,
+        channel: "telegram",
+        chatId,
+        mode: "human",
+        setBy: "staff",
+        reason: "manual",
+      });
+      await deps.recordHandoff(notice);
+      expect(await deps.sender.attempt(key)).toMatchObject({
+        state: "cancelled",
+        reason: "human_control",
+      });
+      expect(telegram.callsFor(chatId)).toBe(0);
+    });
+
+    it("hands off a thrown provider outage without retrying or sending canned text", async () => {
+      const chatId = newChatId();
+      let calls = 0;
+      agentOutcome = () => {
+        calls++;
+        throw new RetryableError("provider unavailable");
+      };
+      const event = await receive(chatId, "53", "FAQ");
+      const result = await DBOS.retrieveWorkflow(await enqueueTurn(chatId, event)).getResult();
+      expect(result).toMatchObject({ status: "handoff", reason: "agent_unavailable" });
+      expect(calls).toBe(1);
+      expect(await modeOf(chatId)).toBe("human");
+      expect(telegram.callsFor(chatId)).toBe(0);
+      expect((await outbox.get(OutboxKey(`reply:${event.id}`)))?.state).toBe("cancelled");
+    });
+
+    it("confines staff alerts to the configured recipient and settles a released claim", async () => {
+      const other = newChatId();
+      const key = await enqueueReply(other, "telegram", "staff:alert");
+      expect(await deps.sender.attempt(key)).toMatchObject({
+        state: "cancelled",
+        reason: "invalid_staff_recipient",
+      });
+      const ref = randomUUID();
+      telegram.script(STAFF_CHAT, ["refused", "ok"]);
+      await deps.notifier.notify({ kind: "handoff", ref, summary: "dispute" });
+      expect(await outbox.get(OutboxKey(`staff:handoff:${ref}`))).toMatchObject({
+        state: "failed",
+        reason: "pre_send_retries_exhausted",
+      });
+    });
+
+    it("keeps staff alerts behind the outbound kill switch", async () => {
+      const chatId = newChatId();
+      flagState.outbound = false;
+      agentOutcome = () => ({ kind: "handoff", agent: "support", reason: "dispute" });
+      const event = await receive(chatId, "60", "komplain");
+      await DBOS.retrieveWorkflow(await enqueueTurn(chatId, event)).getResult();
+      const [row] = await db.sql<{ state: string; reason: string }[]>`
+        select state, reason from app.outbox_messages where key = ${`staff:handoff:${event.id}`}`;
+      expect(row).toEqual({ state: "cancelled", reason: "outbound_disabled" });
+      const staffCalls = telegram.calls.filter(
+        (call) => call.chatId === STAFF_CHAT && call.text.includes(event.id),
+      );
+      expect(staffCalls).toEqual([]);
     });
   });
 

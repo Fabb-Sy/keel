@@ -1,6 +1,7 @@
 import type { ChannelKind } from "@keel/core";
 import { conversationIdFor, type OutboxRow } from "@keel/db/repos";
 import type { ChannelRegistry } from "./ports.js";
+import { STAFF_ALERT_PURPOSE } from "./staff-notifier.js";
 
 export type GuardDecision = { ok: true } | { ok: false; reason: string };
 
@@ -21,6 +22,9 @@ export interface DispatchGuardDeps {
   /** Effective outbound switch: env `OUTBOUND_ENABLED` AND global AND per-agent runtime flags. */
   flags: { outboundEnabled(agent?: string): Promise<boolean> };
   channels: ChannelRegistry;
+  staffChatId?: string;
+  scheduleBinding?: (row: OutboxRow) => Promise<string | null>;
+  ownsHandoff?: (row: OutboxRow) => Promise<boolean>;
   /**
    * True when the budget slice that pays for this agent's proactive sends is exhausted. Built by
    * the composition root over the `BudgetStore`, which knows the slice mapping.
@@ -52,6 +56,9 @@ export function createDispatchGuards(deps: DispatchGuardDeps) {
     // A draft may omit its conversation id. Always guard the actual recipient.
     const id = conversationIdFor(row.channel, row.chatId);
     if (row.conversationId !== null && row.conversationId !== id) return "conversation_mismatch";
+    // Only the exact notice that committed this takeover may leave in human mode.
+    if (row.purpose === "support:handoff")
+      return row.conversationId === id && (await deps.ownsHandoff?.(row)) ? null : "human_control";
     return (await deps.conversations.getMode(id)) === "agent" ? null : "human_control";
   };
 
@@ -72,7 +79,22 @@ export function createDispatchGuards(deps: DispatchGuardDeps) {
   const proactive: DispatchGuard = async (row) => {
     const { agent, kind } = parsePurpose(row.purpose);
     if (!row.purpose.includes(":") || !agent || !kind) return "invalid_purpose";
-    if (kind === "reply") return null;
+    if (kind === "reply" || row.purpose === "support:handoff") return null;
+    // A binding can be removed, reassigned or become ambiguous while the reply is pending.
+    if (row.purpose.startsWith("support:schedule:")) {
+      const studentId = await deps.scheduleBinding?.(row);
+      return studentId && row.purpose === `support:schedule:${studentId}`
+        ? null
+        : "binding_changed";
+    }
+    // Staff alerts go to the configured staff chat, never to a customer: no outreach budget,
+    // consent or eligibility applies. Every other guard (kill switch included) still does.
+    if (row.purpose === STAFF_ALERT_PURPOSE)
+      return row.channel === "telegram" &&
+        row.chatId === deps.staffChatId &&
+        row.key.startsWith("staff:")
+        ? null
+        : "invalid_staff_recipient";
     if (!deps.budgetExhausted) return "budget_unavailable";
     if (await deps.budgetExhausted({ agent, channel: row.channel })) return "budget_exhausted";
     // A staff approval cannot substitute for a current eligibility decision (RND 6.3).

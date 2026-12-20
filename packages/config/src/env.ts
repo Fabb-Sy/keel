@@ -13,6 +13,12 @@ export const DEFAULT_LLM_FALLBACK_MODEL = "llama-3.3-70b-versatile";
 export const DEFAULT_LLM_LOCAL_MODEL = "qwen3:4b";
 export const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001";
 export const DEFAULT_EMBEDDING_DIMENSIONS = 768;
+/**
+ * Minimum fused retrieval score a knowledge hit needs to count as evidence (FR-17). `0` matches
+ * the support agent's default: any positive score. Reciprocal rank fusion scores are small (at
+ * most about 0.033 with k = 60), so tune this against the eval suite, not by intuition.
+ */
+export const DEFAULT_KB_MIN_SCORE = 0;
 
 const optionalString = z
   .string()
@@ -96,11 +102,33 @@ export const envSchema = z
     GROQ_API_KEY: optionalString,
     OLLAMA_BASE_URL: optionalUrl,
     KB_VECTOR_BACKEND: z.enum(["pgvector", "memory"]).default("pgvector"),
+    KB_MIN_SCORE: optionalString.pipe(
+      z
+        .string()
+        .regex(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i)
+        .transform(Number)
+        .pipe(z.number().min(0).max(1))
+        .default(DEFAULT_KB_MIN_SCORE),
+    ),
 
     OTEL_EXPORTER_OTLP_ENDPOINT: optionalUrl,
     HEALTHCHECKS_PING_URL: optionalUrl,
 
     TELEGRAM_BOT_TOKEN: singleAccount,
+    /** Staff alerts (handoffs, unknown sends) go here when the bot token is also set. */
+    TELEGRAM_STAFF_CHAT_ID: optionalString.pipe(
+      z
+        .string()
+        .regex(
+          /^(-?[1-9]\d{0,15}|@[A-Za-z][A-Za-z0-9_]{4,31})$/,
+          "must be a numeric chat id or @channel",
+        )
+        .refine(
+          (value) => value.startsWith("@") || Math.abs(Number(value)) < 2 ** 52,
+          "chat id exceeds 52 bits",
+        )
+        .optional(),
+    ),
 
     WHATSAPP_MODE: z.enum(["test", "production"]).default("test"),
     WHATSAPP_ACCESS_TOKEN: optionalString,

@@ -80,6 +80,10 @@ export interface WorkerWorkflowDeps {
   sender: Sender;
   agentRunner: AgentRunner;
   notifier: StaffNotifier;
+  /** Human takeover per conversation; an agent handoff switches it to `human`. */
+  recordHandoff(
+    input: OutboxEnqueueInput & { conversationId: string; reason: string },
+  ): Promise<void>;
   reconciler: Reconciler;
   sweeper: ReturnType<typeof createPendingSweeper>;
 }
@@ -119,6 +123,33 @@ export function registerWorkerWorkflows(deps: WorkerWorkflowDeps) {
       return { status: "skipped", inboxEventId: turn.inboxEventId, reason: before.reason };
     }
 
+    const handoff = async (
+      decision: Extract<AgentTurnOutcome, { kind: "handoff" }>,
+    ): Promise<ChatTurnResult> => {
+      // Commit the marker or notice and takeover together before either provider call.
+      await step("recordHandoff", () =>
+        deps.recordHandoff({
+          ...base,
+          conversationId: turn.conversationId,
+          body: decision.text ?? "",
+          reason: decision.reason,
+        }),
+      );
+      await step("notifyHandoff", () =>
+        notifier.notify({
+          kind: "handoff",
+          ref: turn.inboxEventId,
+          summary: `handoff requested (${decision.reason}${decision.escalation ? `, ${decision.escalation}` : ""})`,
+        }),
+      );
+      const result = {
+        status: "handoff",
+        inboxEventId: turn.inboxEventId,
+        reason: decision.reason,
+      } as const;
+      return decision.text ? { ...result, send: await deps.sender.send(key) } : result;
+    };
+
     let outcome: AgentTurnOutcome;
     try {
       outcome = await DBOS.runStep(
@@ -133,44 +164,29 @@ export function registerWorkerWorkflows(deps: WorkerWorkflowDeps) {
       // Mark the turn handled first, so a failing message cannot block its conversation.
       const transient = isTransientStepError(error);
       const reason = transient ? "agent_unavailable" : "agent_error";
-      await notSent(`handoff:${reason}`);
-      await step("notifyHandoff", () =>
-        notifier.notify({
-          kind: "handoff",
-          ref: turn.inboxEventId,
-          summary: "the assistant could not answer; please reply to this customer",
-        }),
-      );
+      const result = await handoff({ kind: "handoff", agent: "support", reason });
       if (!transient) throw error;
-      return { status: "handoff", inboxEventId: turn.inboxEventId, reason };
+      return result;
     }
 
     if (outcome.kind === "none") {
       await notSent(`no_reply:${outcome.reason}`, `${outcome.agent}:reply`);
       return { status: "no_reply", inboxEventId: turn.inboxEventId, reason: outcome.reason };
     }
-    if (outcome.kind === "handoff") {
-      await step("notifyHandoff", () =>
-        notifier.notify({
-          kind: "handoff",
-          ref: turn.inboxEventId,
-          summary: `handoff requested (${outcome.reason})`,
-        }),
-      );
-      if (!outcome.text) {
-        await notSent(`handoff:${outcome.reason}`, `${outcome.agent}:reply`);
-        return { status: "handoff", inboxEventId: turn.inboxEventId, reason: outcome.reason };
-      }
-    }
+    if (outcome.kind === "handoff") return handoff(outcome);
 
-    const body = outcome.text;
+    const reply = outcome;
     await step("outboxInsert", () =>
-      outbox.enqueue({ ...base, body: body ?? "", purpose: `${outcome.agent}:reply` }),
+      outbox.enqueue({
+        ...base,
+        body: reply.text,
+        purpose: reply.scheduleFor
+          ? `support:schedule:${reply.scheduleFor}`
+          : `${reply.agent}:reply`,
+      }),
     );
     const send = await deps.sender.send(key);
-    return outcome.kind === "handoff"
-      ? { status: "handoff", inboxEventId: turn.inboxEventId, reason: outcome.reason, send }
-      : { status: "replied", inboxEventId: turn.inboxEventId, send };
+    return { status: "replied", inboxEventId: turn.inboxEventId, send };
   }
 
   async function pendingTransitionImpl(

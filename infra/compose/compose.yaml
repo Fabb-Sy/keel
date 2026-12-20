@@ -61,6 +61,7 @@ services:
       LLM_ALLOW_TRAINING_PROVIDERS: ${LLM_ALLOW_TRAINING_PROVIDERS:-false}
       OUTBOUND_ENABLED: ${OUTBOUND_ENABLED:-false}
       KB_VECTOR_BACKEND: ${KB_VECTOR_BACKEND:-pgvector}
+      KB_MIN_SCORE: ${KB_MIN_SCORE:-0}
       # Admin API listens on 127.0.0.1 inside the container only: use docker compose exec.
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       # Web chat simulator at http://localhost:3000/chat when a session secret is set.
@@ -70,6 +71,17 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_CALLBACK_SECRET: ${TELEGRAM_CALLBACK_SECRET:-}
       STAFF_TELEGRAM_USER_IDS: ${STAFF_TELEGRAM_USER_IDS:-}
+      TELEGRAM_STAFF_CHAT_ID: ${TELEGRAM_STAFF_CHAT_ID:-}
+      # Unset entries use the pinned defaults from the config package.
+      LLM_DEFAULT_MODEL:
+      LLM_ROUTER_MODEL:
+      LLM_FALLBACK_PROVIDER:
+      LLM_FALLBACK_MODEL:
+      LLM_LOCAL_MODEL:
+      LLM_DAILY_REQUEST_BUDGET:
+      LLM_EMBEDDING_MODEL:
+      LLM_EMBEDDING_DIMENSIONS:
+      OLLAMA_BASE_URL:
       GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       # With the tracing profile: http://phoenix:6006/v1/traces

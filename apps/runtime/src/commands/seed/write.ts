@@ -2,7 +2,7 @@ import { type Database, schema } from "@keel/db";
 import { getTableName, type SQL, sql } from "drizzle-orm";
 import { toSnakeCase } from "drizzle-orm/casing";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { isSyntheticPhone } from "./contacts.js";
+import { isSyntheticPhone, syntheticLeadChatId, syntheticPhone } from "./contacts.js";
 import type { SeedRows } from "./generate.js";
 
 export interface TableWriteCount {
@@ -114,7 +114,7 @@ async function insertMissing(tx: Tx, rows: SeedRows["suppressions"]): Promise<Ta
     const written = await tx
       .insert(schema.suppressions)
       .values(chunk)
-      .onConflictDoNothing()
+      .onConflictDoNothing({ target: [schema.suppressions.channel, schema.suppressions.chatId] })
       .returning({ id: schema.suppressions.id });
     await remember(
       tx,
@@ -146,7 +146,11 @@ async function pruneStale(tx: Tx, rows: SeedRows): Promise<WriteReport["pruned"]
       where o.table_name = ${key} and o.row_id = removed.id returning 1`);
     pruned[key] = removed.length;
   };
-  await prune("suppressions");
+  await prune("leads");
+  await prune(
+    "suppressions",
+    sql`not exists (select 1 from sis.leads where channel=t.channel and chat_id=t.chat_id and consent_revoked_at is not null)`,
+  );
   await prune("consents");
   await prune("attendance");
   await prune("bookings");
@@ -165,8 +169,20 @@ async function pruneStale(tx: Tx, rows: SeedRows): Promise<WriteReport["pruned"]
     not exists (select 1 from sis.bookings where session_id = t.id)
     and not exists (select 1 from sis.attendance where session_id = t.id)`,
   );
-  await prune("courses", sql`not exists (select 1 from sis.sessions where course_id = t.id)`);
+  await prune(
+    "courses",
+    sql`
+    not exists (select 1 from sis.sessions where course_id = t.id)
+    and not exists (select 1 from sis.leads where course_id = t.id)`,
+  );
   return pruned;
+}
+
+/** Chat identifiers in the reserved synthetic ranges only (students, guardians and leads). */
+function syntheticChat(channel: string, chatId: string): boolean {
+  if (channel === "telegram") return /^synth_(learner_g?|lead_)\d{4,5}$/.test(chatId);
+  if (channel === "whatsapp") return isSyntheticPhone(`+${chatId}`);
+  return channel === "web" && /^synth_web_(lead_)?\d{4,5}$/.test(chatId);
 }
 
 // The low-level writer is also exported. Reject modified fixtures before recording ownership.
@@ -182,14 +198,32 @@ function checkContacts(rows: SeedRows) {
       throw new Error("invalid synthetic contact");
     }
   }
+  const suppressed = new Set(rows.suppressions.map((row) => `${row.channel}:${row.chatId}`));
+  for (const lead of rows.leads) {
+    const label = /^demo-lead-(\d{4})$/.exec(lead.externalRef)?.[1];
+    const sequence = Number(label);
+    if (!label || sequence === 0) throw new Error("invalid synthetic lead");
+    const phone = syntheticPhone("lead", sequence);
+    const expectedChat =
+      lead.channel === "whatsapp"
+        ? phone.slice(1)
+        : lead.channel === "telegram" || lead.channel === "web"
+          ? syntheticLeadChatId(lead.channel, sequence)
+          : null;
+    if (
+      lead.displayName !== `Demo Lead ${label}` ||
+      lead.chatId !== expectedChat ||
+      (lead.phoneE164 ?? null) !== (lead.channel === "whatsapp" ? phone : null) ||
+      !!lead.consentRevokedAt !== suppressed.has(`${lead.channel}:${lead.chatId}`) ||
+      (lead.email != null &&
+        (!lead.email.startsWith(`lead.${label}@`) ||
+          !/^lead\.\d{4}@((?:[a-z0-9-]+\.)+example|example\.com)$/.test(lead.email)))
+    ) {
+      throw new Error("invalid synthetic lead");
+    }
+  }
   for (const row of rows.suppressions) {
-    const valid =
-      row.channel === "telegram"
-        ? /^synth_learner_g?\d{4,5}$/.test(row.chatId)
-        : row.channel === "whatsapp"
-          ? isSyntheticPhone(`+${row.chatId}`)
-          : row.channel === "web" && /^synth_web_\d{4,5}$/.test(row.chatId);
-    if (!valid) throw new Error("invalid synthetic suppression");
+    if (!syntheticChat(row.channel, row.chatId)) throw new Error("invalid synthetic suppression");
   }
 }
 
@@ -202,12 +236,17 @@ export async function writeCohort(
   checkContacts(rows);
   return db.transaction(async (tx) => {
     await tx.execute(sql`set local time zone 'UTC'`);
-    await tx.execute(sql`lock table sis.courses, sis.sessions, sis.students, sis.guardians,
-      sis.bookings, sis.attendance, sis.consents, app.suppressions in share row exclusive mode`);
-    await tx.execute(sql`create table if not exists sis.seed_ownership (
-      table_name text not null, row_id uuid not null, row_hash bytea not null,
-      primary key (table_name, row_id)
-    )`);
+    // Migration 0002 owns sis.seed_ownership. The seed no longer creates schema objects, so it
+    // runs with a role that lacks CREATE on `sis`.
+    const [ownership] = await tx.execute<{ present: boolean }>(
+      sql`select to_regclass('sis.seed_ownership') is not null as present`,
+    );
+    if (!ownership?.present) {
+      throw new Error("sis.seed_ownership is missing: run the database migrations first");
+    }
+    await tx.execute(sql`lock table sis.seed_ownership, sis.courses, sis.sessions, sis.students, sis.guardians,
+      sis.bookings, sis.attendance, sis.consents, sis.leads, app.suppressions
+      in share row exclusive mode`);
     const pruned = options.prune === true ? await pruneStale(tx, rows) : {};
     return {
       courses: await upsert(tx, schema.courses, rows.courses),
@@ -217,6 +256,7 @@ export async function writeCohort(
       bookings: await upsert(tx, schema.bookings, rows.bookings),
       attendance: await upsert(tx, schema.attendance, rows.attendance),
       consents: await upsert(tx, schema.consents, rows.consents),
+      leads: await upsert(tx, schema.leads, rows.leads),
       suppressions: await insertMissing(tx, rows.suppressions),
       pruned,
     };

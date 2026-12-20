@@ -17,20 +17,21 @@ The generator reads `examples/demo-academy/seed` or `--dir`. The seed and WIB ca
 | Students / minors / guardians                 | 300 / 54 / 54 |
 | Bookings / attendance marks                   | 2,592 / 1,582 |
 | Paused / rescheduled students                 |       12 / 24 |
-| Consent records / opt-outs / suppressions     | 755 / 19 / 19 |
+| Consent records / opt-outs / suppressions     | 755 / 19 / 23 |
+| Sales leads / booked / opted out              |   60 / 23 / 4 |
 | Students with at least two recent misses      |            42 |
 | Holdout assignments across all students       |            56 |
 | Eligible before holdout / treatment / holdout |   32 / 24 / 8 |
 | Weekly treatment candidate limit              |            20 |
 
-Each minor has one guardian and no direct contact details. Retention requires misses in both latest countable sessions, no active pause, a verified adult contact, active retention consent and no opt-out. Excused pauses and reschedules neither count nor reset the streak. The profile simulates adult verification, holdout and 30-day return outcomes. It assumes no recent outreach or human takeover. The weekly total caps eligible treatment students. This command never queues outreach. The live scan still needs stored eligibility history, frequency limits, quiet hours and staff approval.
+Each minor has one guardian and no direct contact details. Retention requires misses in both latest countable sessions, no active pause, a verified adult contact, active retention consent and no opt-out. Excused pauses and reschedules neither count nor reset the streak. Adult contact verification is stored in `sis.students.contact_verified_at` and session platforms in `sis.sessions.platform`. A schedule with a missing platform goes to staff. The profile simulates holdout and 30-day return outcomes. It assumes no recent outreach or human takeover. The weekly total caps eligible treatment students. This command never queues outreach. The live scan still needs stored eligibility history, frequency limits, quiet hours and staff approval.
 
 ### Safety and reruns
 
-- Display names use numbered Demo Student, Demo Guardian and Demo Tutor labels. Phones follow `+620000RRNNNNN`. The zeros after the country code make these invalid subscriber numbers despite passing a syntax check. Role codes are 11 for students, 21 for guardians and 31 for visitors. Never normalize or dial them.
-- Telegram IDs use `synth_learner_NNNN` or `synth_learner_gNNNN`, with no numeric ID or username marker. Emails use `synthetic.demo-academy.example`. Web opt-outs use synthetic visitor keys. A guardian's sequence follows the student ID.
-- A transaction locks the seed tables against concurrent writes. On first use the command creates `sis.seed_ownership` in PostgreSQL 18, requiring schema creation privileges in `sis`. It stores the table name, row UUID and a SHA-256 digest of each row written. Keep it with the data when restoring.
-- An unchanged rerun inserts and updates zero rows. New input can update untouched seed records. An untracked ID collision or an operator edit to a targeted SIS row aborts the transaction. Existing suppressions always win. Earlier seeds without ownership records require a fresh demo database or an explicit operator reconciliation.
+- Display names use numbered Demo Student, Demo Guardian and Demo Tutor labels. Phones follow `+620000RRNNNNN`. The zeros after the country code make these invalid subscriber numbers despite passing a syntax check. Role codes are 11 for students, 21 for guardians, 31 for visitors and 41 for sales leads. Never normalize or dial them.
+- Telegram IDs use `synth_learner_NNNN`, `synth_learner_gNNNN` or `synth_lead_NNNN`, with no numeric ID or username marker. Web leads use `synth_web_lead_NNNN`. Emails use `synthetic.demo-academy.example`. Web opt-outs use synthetic visitor keys. A guardian's sequence follows the student ID.
+- A transaction locks the seed tables against concurrent writes. `sis.seed_ownership` is created by migration 0002, so the seed needs no schema privileges and refuses to run on an unmigrated database. It stores the table name, row UUID and a SHA-256 digest of each row written. Keep it with the data when restoring. Migration 0002 re-stamps digests of unedited student and session rows seeded before its new columns existed.
+- An unchanged rerun inserts and updates zero rows. New input can update untouched seed records. An untracked ID collision or an operator edit to a targeted SIS row aborts the transaction. Existing suppressions for the same channel and chat always win. A suppression ID collision with another chat aborts the transaction. Leads must have matching numbered contacts and each revoked lead must have a suppression. Pruning retains suppressions for revoked leads that remain in the database. Earlier seeds without ownership records require a fresh demo database or an explicit operator reconciliation.
 - By default, stale rows stay. Use `--prune` when replacing a cohort. It deletes only previously written records whose stored hash still matches. It leaves edited records and parents with remaining dependents in place. Check these before using the generated summary as a database count.
 
 ## Knowledge base
