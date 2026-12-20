@@ -1,6 +1,6 @@
 import { isRetryableError, RetryableError } from "@keel/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLlm, type LlmCallRecord } from "../src/index.js";
+import { createLlm, type LlmCallRecord, MAX_MODEL_ATTEMPTS } from "../src/index.js";
 import {
   apiError,
   baseConfig,
@@ -161,9 +161,38 @@ describe("generateObject routing", () => {
     expect((error as RetryableError).retryAfterMs).toBe(7000);
   });
 
-  it("throws RetryableError without a fallback route and calls the provider once", async () => {
+  it("retries the only route once, then throws RetryableError", async () => {
     const primary = mockModel("test-primary", async () => {
       throw apiError(500);
+    });
+    const llm = createLlm({
+      config: baseConfig({ routes: { primary: PRIMARY } }),
+      models: resolver({ [PRIMARY]: primary }),
+    });
+
+    await expect(llm.generateObject(objectInput())).rejects.toBeInstanceOf(RetryableError);
+    expect(primary.doGenerateCalls).toHaveLength(MAX_MODEL_ATTEMPTS);
+  });
+
+  it("recovers from one transient failure on the only route", async () => {
+    let calls = 0;
+    const primary = mockModel("test-primary", async () => {
+      calls++;
+      if (calls === 1) throw apiError(503);
+      return textResult('{"answer":"yes"}');
+    });
+    const llm = createLlm({
+      config: baseConfig({ routes: { primary: PRIMARY } }),
+      models: resolver({ [PRIMARY]: primary }),
+    });
+
+    expect(await llm.generateObject(objectInput())).toMatchObject({ ok: true });
+    expect(primary.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("does not repeat a timed-out attempt on the only route", async () => {
+    const primary = mockModel("test-primary", async () => {
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
     });
     const llm = createLlm({
       config: baseConfig({ routes: { primary: PRIMARY } }),

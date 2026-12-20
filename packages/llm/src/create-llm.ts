@@ -36,6 +36,23 @@ import { assertTrainingPolicy } from "./training-guard.js";
 /** At most two model attempts per call, counting the fallback and the schema repair. */
 export const MAX_MODEL_ATTEMPTS = 2;
 
+/** Pause before retrying the same model after a transient failure when no fallback is left. */
+export const SAME_ROUTE_RETRY_MS = 500;
+
+/** Waits `ms`, ending early on abort; the caller's deadline then surfaces as its own error. */
+async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
+  signal.throwIfAborted();
+}
+
 export type LlmAttemptOutcome =
   "ok" | "invalid_output" | "refused" | "context_too_long" | "transient" | "circuit_open" | "fatal";
 
@@ -406,6 +423,18 @@ export function createLlm(deps: LlmDeps): Llm {
               if (answer.kind === "transient") {
                 if (!answer.skipped) attempts++;
                 reason = answer.reason;
+                // A single route (the web slice, or no fallback configured) has nothing to fail
+                // over to: spend the second attempt on the same model after a short pause. The
+                // breaker still gates it, and a timed-out attempt is not repeated.
+                if (
+                  allowed.length === 1 &&
+                  !answer.skipped &&
+                  reason !== "timeout" &&
+                  attempts < MAX_MODEL_ATTEMPTS
+                ) {
+                  await pause(SAME_ROUTE_RETRY_MS, signal);
+                  continue;
+                }
                 break;
               }
               attempts++;
