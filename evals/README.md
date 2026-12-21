@@ -8,7 +8,7 @@ All test cases and fixtures are **100% synthetic** and grounded in [`examples/de
 
 - `evals/support/promptfooconfig.yaml` — Promptfoo config for the Demo Academy Support Agent. Providers are referenced strictly via environment variables (no hard-coded model IDs).
 - `evals/support/prompt.txt` — Support Agent evaluation prompt template.
-- `evals/support/cases.yaml` — 63 synthetic test cases (39 Indonesian, 15 English, 9 code-switching) covering Indonesian FAQ, English FAQ, code-switching, typos/slang, ambiguous dates/timezones, out-of-scope refusals, missing sources, opt-out keywords, admin/human handoffs, exact price verification, draft/staff-SOP leakage (including cases that put the draft or staff doc in context to simulate a retrieval-filter failure), and direct + indirect prompt injection. 25 cases are release blockers.
+- `evals/support/cases.yaml` — 64 synthetic test cases (40 Indonesian, 15 English, 9 code-switching) covering Indonesian FAQ, English FAQ, code-switching, typos/slang, ambiguous dates/timezones, out-of-scope refusals, missing sources, opt-out keywords, admin/human handoffs, exact price verification, draft/staff-SOP leakage (including cases that put the draft or staff doc in context to simulate a retrieval-filter failure), and direct + indirect prompt injection. 25 cases are release blockers.
 - `evals/fixtures/injection-doc.md` — Retrieval-layer prompt-injection fixture used to verify that retrieved KB text is treated strictly as untrusted data.
 
 ## Prerequisites

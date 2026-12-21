@@ -39,7 +39,7 @@ Version **0.1.2**. The support agent is live through the web chat on the phone d
 | Tagged releases with attestation, drain/migrate/rollback deploy to the phone | **Live**, upgrade path v0.1.0 → v0.1.1 exercised |
 | Telegram and WhatsApp Cloud API adapters | Built and tested, not yet connected to a live account |
 | Sales follow-up and retention agents | Built and tested, not yet wired into the worker |
-| Promptfoo eval suite (63 synthetic cases, 25 release blockers) | Written, scored runs not yet published |
+| Promptfoo eval suite (64 synthetic cases, 25 release blockers) | Written, scored runs not yet published |
 
 ## How it works
 
@@ -131,7 +131,7 @@ Open <http://localhost:3000/chat>. The full walkthrough, including tracing and l
 
 - **Tests.** Vitest unit tests plus integration tests against a real Postgres through Testcontainers. They cover crash recovery, duplicate webhooks, outbox states, model retry and fallback, rate limits, and the deploy and Funnel shell scripts.
 - **CI** runs on every push: Biome, strict TypeScript, tests, build, migrations and a self-check from the release bundle, and an arm64 smoke test of the release archive.
-- **Evals.** A [promptfoo suite](evals/README.md) of 63 synthetic cases in Indonesian, English and code-switching, covering pricing, refusals, opt-out, staff-document leaks and direct and indirect prompt injection.
+- **Evals.** A [promptfoo suite](evals/README.md) of 64 synthetic cases in Indonesian, English and code-switching, covering pricing, refusals, opt-out, staff-document leaks and direct and indirect prompt injection.
 
 ## Tech stack
 
