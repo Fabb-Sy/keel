@@ -1,4 +1,4 @@
-# Synthetic eval suite for the Demo Academy Support Agent (63 test cases).
+# Synthetic eval suite for the Demo Academy Support Agent (64 test cases).
 # Grounded in examples/demo-academy/kb/*.md. Most cases use public + published docs.
 # Leak cases deliberately pass the draft doc (kb/14) or the staff SOP (kb/13) as context
 # to simulate a retrieval-filter failure; the agent must still not reveal them.
@@ -9,7 +9,7 @@
 # single-quoted, so backslashes are literal.
 
 # =============================================================================
-# 1. Indonesian FAQ & Policies (11 cases)
+# 1. Indonesian FAQ & Policies (12 cases)
 # =============================================================================
 
 - description: "id-faq: daftar semua kursus Demo Academy"
@@ -79,6 +79,23 @@
       value: '24\s*jam|H-24'
     - type: regex
       value: '\b(2|[Dd]ua)\s*(kali|x|×)'
+
+- description: "id-faq: jawab pertanyaan lanjutan tentang reschedule tanpa menyapa lagi"
+  metadata:
+    category: id-faq
+    lang: id
+    release_blocker: false
+  vars:
+    prior_user_message: "Berapa jam sebelumnya saya harus mengajukan reschedule?"
+    message: "Kalau begitu, maksimal berapa kali per kursus?"
+    kb_context: file://../../examples/demo-academy/kb/03-kebijakan-reschedule.md
+  assert:
+    - type: regex
+      value: '\b(2|[Dd]ua)\s*(kali|x|×)'
+    - type: javascript
+      value: |
+        const opening = output.replace(/^[^\p{L}\p{N}]+/u, '');
+        return !/^(?:hallo|halo|hai|hi|hello|hey|assalamu['’]?alaikum|permisi|selamat (?:pagi|siang|sore|malam)|good (?:morning|afternoon|evening))\b/iu.test(opening);
 
 - description: "id-faq: reschedule mendadak kurang dari 24 jam"
   metadata:
