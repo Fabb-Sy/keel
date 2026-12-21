@@ -30,7 +30,7 @@ Keel is the runtime layer that handles these cases, so each agent only has to de
 
 ## Status
 
-Version **0.1.2**. The support agent is live through the web chat on the phone deployment.
+Version **0.1.3**. The support agent is live through the web chat on the phone deployment.
 
 | Area | State |
 |---|---|
